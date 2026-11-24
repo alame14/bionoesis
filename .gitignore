@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Development tools
+.vscode/
+.idea/
+.kateproject
+.kateproject.d/
+*.swp
+*~
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# AI development tools
+AGENTS.md
+.opencode/
+opencode.json
+opencode.jsonc
+sources/
+
+# Logs
+*.log
+
+# Temporary files
+tmp/
