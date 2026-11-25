@@ -13,7 +13,27 @@ def main() -> None:
     parser.add_argument("--question", required=True, help="Question about the protein")
     parser.add_argument("--protein", required=True, help="Explicit protein identifier, e.g. ANXA2")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Ollama model to use")
+    parser.add_argument("--timeout", type=float, default=300,
+                        help="Ollama generation timeout in seconds (default: 300)")
+    parser.add_argument("--max-tokens", type=int, default=1024,
+                        help="Maximum generated tokens (default: 1024)")
+    parser.add_argument("--document-timeout", type=float, default=60,
+                        help="Europe PMC request timeout in seconds (default: 60)")
+    parser.add_argument("--mode", choices=("direct", "document"), default="direct")
+    parser.add_argument("--language", choices=("auto", "fr", "en"), default="auto",
+                        help="Answer language (default: same language as question)")
+    parser.add_argument("--limit", type=int, default=10, help="Maximum Europe PMC records (default: 10)")
+    parser.add_argument("--top-k", type=int, default=5, help="Maximum context passages (default: 5)")
+    parser.add_argument("--abstracts-only", action="store_true", help="Use abstracts only instead of available full texts")
     args = parser.parse_args()
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    if args.document_timeout <= 0:
+        parser.error("--document-timeout must be positive")
+    if args.max_tokens <= 0:
+        parser.error("--max-tokens must be positive")
+    if args.limit <= 0 or args.top_k <= 0:
+        parser.error("--limit and --top-k must be positive")
 
     print("[INFO] Checking Ollama availability...", file=sys.stderr, flush=True)
     try:
@@ -44,9 +64,48 @@ def main() -> None:
         file=sys.stderr,
         flush=True,
     )
-    result = answer_direct(args.question, args.protein, model=args.model)
+    passages = []
+    try:
+        if args.mode == "document":
+            from document import answer_document
+
+            result, passages = answer_document(
+                args.question, args.protein, model=args.model,
+                limit=args.limit, abstracts_only=args.abstracts_only, top_k=args.top_k,
+                language=args.language,
+                timeout=args.timeout,
+                max_tokens=args.max_tokens,
+                document_timeout=args.document_timeout,
+            )
+        else:
+            result = answer_direct(
+                args.question, args.protein, model=args.model, language=args.language,
+                timeout=args.timeout,
+                max_tokens=args.max_tokens,
+            )
+    except requests.RequestException as error:
+        print(f"[ERROR] Request failed: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
+    if result is None:
+        print("[INFO] No answer generated: no accessible documents.", file=sys.stderr)
+        return
     print()
     print(result.answer)
+    if result.done_reason == "length":
+        print(
+            "[WARNING] Response stopped at the token limit and may be incomplete. "
+            "Increase --max-tokens if needed.",
+            file=sys.stderr, flush=True,
+        )
+    if passages:
+        print("\n--- Retrieved references (passage numbers) ---")
+        for i, passage in enumerate(passages, 1):
+            doc = passage.document
+            print(f"[{i}] {doc.title} ({doc.year}) — {doc.authors}")
+            print(f"    {doc.identifier} | {doc.content_type} | score: {passage.score:.3f}")
+            print(f"    {doc.url}")
+            if doc.doi:
+                print(f"    DOI: {doc.doi}")
     print("\n--- Generation metrics ---")
     print(f"Model: {result.model}")
     print(f"Total duration: {result.total_duration:.2f} s")

@@ -17,15 +17,38 @@ class GenerationResult:
     total_duration: float
     eval_count: int
     eval_duration: float
+    done_reason: str | None = None
 
 
-def generate_answer(prompt: str, model: str = DEFAULT_MODEL) -> GenerationResult:
+def generate_answer(
+    prompt: str, model: str = DEFAULT_MODEL, language: str = "auto", timeout: float = 300,
+    max_tokens: int = 1024,
+) -> GenerationResult:
     """Generate an answer with a local Ollama model."""
-    response = requests.post(
-        OLLAMA_URL,
-        json={"model": model, "prompt": prompt, "stream": False, "think": False},
-        timeout=120,
-    )
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+    if max_tokens <= 0:
+        raise ValueError("max_tokens must be positive")
+    language_instructions = {
+        "auto": "Answer in the same language as the user's question.",
+        "fr": "Answer in French.",
+        "en": "Answer in English.",
+    }
+    if language not in language_instructions:
+        raise ValueError("language must be one of: auto, fr, en")
+    prompt = f"{language_instructions[language]}\n\n{prompt}"
+    try:
+        response = requests.post(
+            OLLAMA_URL,
+            json={"model": model, "prompt": prompt, "stream": False, "think": False,
+                  "options": {"num_predict": max_tokens}},
+            timeout=timeout,
+        )
+    except requests.Timeout as error:
+        raise requests.Timeout(
+            f"Ollama generation timed out (timeout: {timeout:g} seconds). "
+            "Increase --timeout and try again."
+        ) from error
     response.raise_for_status()
     data = response.json()
 
@@ -35,4 +58,5 @@ def generate_answer(prompt: str, model: str = DEFAULT_MODEL) -> GenerationResult
         total_duration=data["total_duration"] / 1e9,
         eval_count=data["eval_count"],
         eval_duration=data["eval_duration"] / 1e9,
+        done_reason=data.get("done_reason"),
     )
