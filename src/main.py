@@ -1,4 +1,4 @@
-"""Command-line entry point for BioNoesis direct mode."""
+"""Command-line entry point for BioNoesis retrieval modes."""
 
 import argparse
 import sys
@@ -9,7 +9,7 @@ import requests
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Ask a protein question in direct mode.")
+    parser = argparse.ArgumentParser(description="Ask a protein question with local generation.")
     parser.add_argument("--question", required=True, help="Question about the protein")
     parser.add_argument("--protein", required=True, help="Explicit protein identifier, e.g. ANXA2")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Ollama model to use")
@@ -19,7 +19,9 @@ def main() -> None:
                         help="Maximum generated tokens (default: 1024)")
     parser.add_argument("--document-timeout", type=float, default=60,
                         help="Europe PMC request timeout in seconds (default: 60)")
-    parser.add_argument("--mode", choices=("direct", "document"), default="direct")
+    parser.add_argument("--uniprot-timeout", type=float, default=60,
+                        help="UniProt request timeout in seconds (default: 60)")
+    parser.add_argument("--mode", choices=("direct", "document", "graph"), default="direct")
     parser.add_argument("--language", choices=("auto", "fr", "en"), default="auto",
                         help="Answer language (default: same language as question)")
     parser.add_argument("--limit", type=int, default=10, help="Maximum Europe PMC records (default: 10)")
@@ -30,6 +32,8 @@ def main() -> None:
         parser.error("--timeout must be positive")
     if args.document_timeout <= 0:
         parser.error("--document-timeout must be positive")
+    if args.uniprot_timeout <= 0:
+        parser.error("--uniprot-timeout must be positive")
     if args.max_tokens <= 0:
         parser.error("--max-tokens must be positive")
     if args.limit <= 0 or args.top_k <= 0:
@@ -65,6 +69,7 @@ def main() -> None:
         flush=True,
     )
     passages = []
+    structured = None
     try:
         if args.mode == "document":
             from document import answer_document
@@ -77,17 +82,37 @@ def main() -> None:
                 max_tokens=args.max_tokens,
                 document_timeout=args.document_timeout,
             )
+        elif args.mode == "graph":
+            from graph import answer_graph
+
+            result, structured = answer_graph(
+                args.question, args.protein, model=args.model, language=args.language,
+                timeout=args.timeout, max_tokens=args.max_tokens,
+                uniprot_timeout=args.uniprot_timeout,
+            )
         else:
             result = answer_direct(
                 args.question, args.protein, model=args.model, language=args.language,
                 timeout=args.timeout,
                 max_tokens=args.max_tokens,
             )
-    except requests.RequestException as error:
+    except (requests.RequestException, ValueError) as error:
         print(f"[ERROR] Request failed: {error}", file=sys.stderr)
         raise SystemExit(1) from error
+    if structured is not None:
+        print("\n--- Retrieved structured sources (annotation numbers) ---")
+        print(f"{structured.accession} | {structured.name} | {structured.gene}")
+        print(f"{structured.organism} (9606) | Reviewed: {structured.reviewed}")
+        print(structured.url)
+        if structured.omitted_count:
+            print(f"Annotations omitted for context size: {structured.omitted_count}")
+        for i, item in enumerate(structured.knowledge, 1):
+            print(f"[{i}] {item.category}: {item.value}")
+            print(f"    UniProt field: {item.field}")
+            for evidence in item.evidence:
+                print(f"    Evidence: {evidence}")
     if result is None:
-        print("[INFO] No answer generated: no accessible documents.", file=sys.stderr)
+        print("[INFO] No answer generated: no evidence available in the context.", file=sys.stderr)
         return
     print()
     print(result.answer)

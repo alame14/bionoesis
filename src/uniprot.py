@@ -1,0 +1,120 @@
+"""Human protein resolution and traceable annotations from UniProt REST."""
+
+from dataclasses import dataclass, field as dataclass_field
+import re
+
+import requests
+
+BASE_URL = "https://rest.uniprot.org/uniprotkb"
+CATEGORIES = ("FUNCTION", "SUBCELLULAR LOCATION", "PATHWAY", "DISEASE", "GO", "Reactome")
+
+
+@dataclass
+class Knowledge:
+    """One annotation with its original field and evidence qualifiers."""
+
+    category: str
+    value: str
+    field: str
+    evidence: list[dict] = dataclass_field(default_factory=list)
+
+
+@dataclass
+class Protein:
+    """Resolved human protein and annotations from its UniProt entry."""
+
+    accession: str
+    name: str
+    gene: str
+    organism: str
+    reviewed: bool
+    knowledge: list[Knowledge]
+    omitted_count: int = 0
+
+    @property
+    def url(self) -> str:
+        return f"https://www.uniprot.org/uniprotkb/{self.accession}/entry"
+
+
+def parse_entry(entry: dict) -> Protein:
+    """Extract selected annotations without inferring missing relationships."""
+    if entry.get("organism", {}).get("taxonId") != 9606:
+        raise ValueError("The UniProt entry is not a human protein (taxon 9606).")
+    knowledge = []
+
+    def add(category, item, path):
+        if item.get("value"):
+            knowledge.append(Knowledge(category, item["value"], path, item.get("evidences", [])))
+
+    for i, comment in enumerate(entry.get("comments", [])):
+        category = comment.get("commentType")
+        if category not in CATEGORIES:
+            continue
+        path = f"comments[{i}]"
+        for j, text in enumerate(comment.get("texts", [])):
+            add(category, text, f"{path}.texts[{j}]")
+        if category == "SUBCELLULAR LOCATION":
+            for j, location in enumerate(comment.get("subcellularLocations", [])):
+                parts = [f"{key}: {location[key]['value']}"
+                         for key in ("location", "topology", "orientation")
+                         if location.get(key, {}).get("value")]
+                evidence = [proof for key in ("location", "topology", "orientation")
+                            for proof in location.get(key, {}).get("evidences", [])]
+                if parts:
+                    knowledge.append(Knowledge(category, "; ".join(parts),
+                        f"{path}.subcellularLocations[{j}]", evidence))
+        if category == "DISEASE" and comment.get("disease"):
+            disease = comment["disease"]
+            knowledge.append(Knowledge(category,
+                f"{disease.get('diseaseId', '')}: {disease.get('description', '')}",
+                f"{path}.disease", comment.get("evidences", [])))
+    for i, reference in enumerate(entry.get("uniProtKBCrossReferences", [])):
+        category = reference.get("database")
+        if category in ("GO", "Reactome"):
+            properties = "; ".join(f"{p['key']}: {p['value']}" for p in reference.get("properties", []))
+            knowledge.append(Knowledge(category, f"{reference['id']} — {properties}",
+                f"uniProtKBCrossReferences[{i}]", reference.get("evidences", [])))
+    description = entry.get("proteinDescription", {})
+    name = description.get("recommendedName", {}).get("fullName", {}).get("value", "")
+    if not name:
+        alternatives = description.get("submissionNames", [])
+        name = alternatives[0].get("fullName", {}).get("value", "") if alternatives else ""
+    genes = entry.get("genes", [])
+    return Protein(entry["primaryAccession"], name,
+        genes[0].get("geneName", {}).get("value", "") if genes else "",
+        entry["organism"]["scientificName"],
+        entry.get("entryType") == "UniProtKB reviewed (Swiss-Prot)", knowledge)
+
+
+def retrieve_protein(identifier: str, timeout: float = 60) -> Protein:
+    """Resolve an accession or exact gene symbol; never choose an ambiguous hit."""
+    if timeout <= 0:
+        raise ValueError("UniProt timeout must be positive")
+    identifier = identifier.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]*", identifier):
+        raise ValueError("Provide an exact gene symbol or UniProt accession.")
+    accession = re.fullmatch(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})", identifier)
+    if accession:
+        response = requests.get(f"{BASE_URL}/{identifier}.json", timeout=timeout)
+        if response.status_code == 404:
+            raise ValueError(f"No UniProt entry found for {identifier}.")
+        response.raise_for_status()
+        return parse_entry(response.json())
+    query = f"gene_exact:{identifier} AND organism_id:9606"
+    response = requests.get(f"{BASE_URL}/search", params={
+        "query": query + " AND reviewed:true", "format": "json", "size": 2,
+    }, timeout=timeout)
+    response.raise_for_status()
+    entries = response.json().get("results", [])
+    if not entries:
+        response = requests.get(f"{BASE_URL}/search", params={
+            "query": query, "format": "json", "size": 2,
+        }, timeout=timeout)
+        response.raise_for_status()
+        entries = response.json().get("results", [])
+    if not entries:
+        raise ValueError(f"No human UniProt protein found for {identifier}.")
+    if len(entries) > 1:
+        candidates = ", ".join(entry["primaryAccession"] for entry in entries)
+        raise ValueError(f"Ambiguous protein {identifier}; candidates include {candidates}. Provide an accession.")
+    return parse_entry(entries[0])

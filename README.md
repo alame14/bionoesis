@@ -55,6 +55,7 @@ With the Python dependencies installed, start Ollama and make sure
 python src/main.py --protein ANXA2 --question "Quel est le rôle d'ANXA2 ?"
 python src/main.py --mode document --abstracts-only --protein ANXA2 --question "Quel est le rôle d'ANXA2 ?"
 python src/main.py --mode document --language en --abstracts-only --protein ANXA2 --question "What is the role of ANXA2?"
+python src/main.py --mode graph --language en --protein ANXA2 --question "What is the role of ANXA2?"
 ```
 
 Answers default to the language of the question. Use `--language fr` or
@@ -63,12 +64,12 @@ affects answer generation only; it does not translate document searches or
 retrieved knowledge.
 
 Use `--timeout 600` to change the Ollama generation timeout in seconds
-(default: 300, must be positive). This applies to both modes, not to document
+(default: 300, must be positive). This applies to all modes, not to external
 retrieval requests. A generation timeout reports an explicit error and exits
 with a nonzero status. Ollama thinking remains disabled (`think: false`).
 
 Use `--max-tokens 1024` to set the maximum generated tokens (default: 1024,
-must be positive). Both modes send this limit as Ollama's `options.num_predict`.
+must be positive). All modes send this limit as Ollama's `options.num_predict`.
 If Ollama returns `done_reason: length`, the CLI warns that the answer may be
 incomplete. When the completion reason is absent, truncation is not inferred
 from token counts alone. Timeout and token limits are independent settings.
@@ -110,6 +111,35 @@ python -m pytest -q
 Early development.
 
 Current milestone: **v0.1.0 — Hybrid RAG Prototype**
+
+### Structured knowledge mode
+
+`graph` retrieves human protein annotations through the UniProt REST JSON API;
+it does not require a local RDF graph or SPARQL server. `--protein` accepts an
+exact gene symbol (such as `ANXA2`) or a UniProt accession (such as `P07355`).
+Gene searches prefer reviewed entries and fall back to unreviewed entries only
+when none are reviewed. Ambiguous matches require an explicit accession;
+non-human accessions and unresolved identifiers are rejected without generation.
+
+The context includes available function, subcellular location, pathway and
+disease annotations, plus GO and Reactome cross-references. These external
+databases are not queried. Annotation numbers, original UniProt field paths,
+entry URLs and available evidence qualifiers are displayed separately from the
+answer. Missing annotations do not imply that a biological relationship is absent.
+The prompt is limited to 6,000 characters, retaining complete annotations and
+covering categories before adding more. Omitted annotations are counted explicitly;
+displayed annotation numbers correspond to the evidence actually sent to the model.
+This character budget is a heuristic, not a guaranteed token-window fit for every
+model or question. No question-dependent ranking is performed.
+The model is instructed to acknowledge insufficient evidence, but scientific
+faithfulness and citation accuracy still require manual review.
+
+`--uniprot-timeout 60` controls each UniProt request independently of generation.
+HTTP and transport failures are reported without automatic retries or fallback
+to direct mode. UniProt receives the protein identifier, not the question;
+generation runs locally and no embedding model is loaded in graph mode.
+Existing language, generation timeout, token limit and generation metrics also
+apply to this mode. No complete pipeline timing is collected.
 
 ## Disclaimer
 
