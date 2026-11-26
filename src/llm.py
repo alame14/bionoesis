@@ -8,6 +8,18 @@ OLLAMA_URL = "http://localhost:11434/api/generate"
 DEFAULT_MODEL = "qwen3.5:2b"
 
 
+def language_instruction(language: str) -> str:
+    """Return the exact instruction prepended to every generation prompt."""
+    instructions = {
+        "auto": "Answer in the same language as the user's question.",
+        "fr": "Answer in French.",
+        "en": "Answer in English.",
+    }
+    if language not in instructions:
+        raise ValueError("language must be one of: auto, fr, en")
+    return instructions[language]
+
+
 @dataclass
 class GenerationResult:
     """Generated text and performance metrics returned by Ollama."""
@@ -29,14 +41,7 @@ def generate_answer(
         raise ValueError("timeout must be positive")
     if max_tokens <= 0:
         raise ValueError("max_tokens must be positive")
-    language_instructions = {
-        "auto": "Answer in the same language as the user's question.",
-        "fr": "Answer in French.",
-        "en": "Answer in English.",
-    }
-    if language not in language_instructions:
-        raise ValueError("language must be one of: auto, fr, en")
-    prompt = f"{language_instructions[language]}\n\n{prompt}"
+    prompt = f"{language_instruction(language)}\n\n{prompt}"
     try:
         response = requests.post(
             OLLAMA_URL,

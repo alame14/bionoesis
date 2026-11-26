@@ -21,7 +21,7 @@ architectures, with an initial focus on human proteins.
 
 ## Retrieval Modes
 
-Four modes are planned:
+Four modes are available:
 
 - `direct`: generation without external knowledge.
 - `document`: document retrieval and semantic search.
@@ -56,6 +56,7 @@ python src/main.py --protein ANXA2 --question "Quel est le rôle d'ANXA2 ?"
 python src/main.py --mode document --abstracts-only --protein ANXA2 --question "Quel est le rôle d'ANXA2 ?"
 python src/main.py --mode document --language en --abstracts-only --protein ANXA2 --question "What is the role of ANXA2?"
 python src/main.py --mode graph --language en --protein ANXA2 --question "What is the role of ANXA2?"
+python src/main.py --mode hybrid --language en --abstracts-only --protein ANXA2 --question "What is the role of ANXA2 in fibrinolysis?"
 ```
 
 Answers default to the language of the question. Use `--language fr` or
@@ -102,11 +103,15 @@ unless already cached. Europe PMC receives the protein and question; embeddings
 and answer generation run locally. Retrieved references are displayed separately
 from the generated answer; citations and factual accuracy still require review.
 
-Offline tests:
+Offline tests (requires pytest in addition to the application dependencies):
 
 ```bash
 python -m pytest -q
 ```
+
+All four modes report wall-clock pipeline duration (excluding the preliminary
+Ollama availability check), separately from Ollama's generation metrics.
+Detailed stage timings are not collected yet.
 
 Early development.
 
@@ -139,7 +144,44 @@ HTTP and transport failures are reported without automatic retries or fallback
 to direct mode. UniProt receives the protein identifier, not the question;
 generation runs locally and no embedding model is loaded in graph mode.
 Existing language, generation timeout, token limit and generation metrics also
-apply to this mode. No complete pipeline timing is collected.
+apply to this mode, along with wall-clock pipeline duration.
+
+### Hybrid mode
+
+`hybrid` resolves the human protein through UniProt first, then uses its gene
+symbol (or accession when no symbol is available) for the existing Europe PMC
+search and semantic selection. It combines literature passages and UniProt
+annotations in one prompt and performs exactly one local generation.
+Literature references use `[D1]`, `[D2]`, etc.; structured annotations use
+`[G1]`, `[G2]`, etc. Displayed evidence corresponds to the selected context.
+
+`MAX_CONTEXT_CHARACTERS` in `src/hybrid.py` sets the initial 6,000-character
+budget, including instructions, answer-language instruction, question,
+metadata, references and evidence. The remaining space is initially split
+equally between sources; unused space is reassigned. Complete passages and
+annotations are retained, with explicit omission counts. This is a character
+heuristic, not a guarantee of fitting Ollama's token window; output tokens are
+controlled independently by `--max-tokens`.
+
+An empty source permits generation from the other source, with an explicit
+single-source warning. If no evidence fits, generation is skipped. Identity
+resolution errors and source HTTP/network errors stop the pipeline without
+partial generation or fallback to `direct`. Existing source timeouts and Europe
+PMC retry behavior are unchanged. Embeddings and generation remain local.
+Scientific faithfulness, citation correctness and recognition of insufficient
+evidence still require manual review. Technical end-to-end validation succeeded
+for ANXA2 (fibrinolysis) and P07355 (subcellular locations, resolved to ANXA2),
+combining both sources in prompts of 5,841 and 5,935 characters. Each retained
+4 of 5 ranked passages and 6 of 69 annotations. An unknown identifier stopped
+the pipeline before document retrieval or generation. This validation used
+abstracts, not full text, and does not establish scientific answer quality.
+
+Observed limitations include unjustified abstention, annotation and reference
+misinterpretation, unsupported claims of disagreement between sources, repetition,
+and insufficiently targeted literature selection (including species relevance).
+The shared budget substantially reduces structured evidence; alternative budget
+allocations have not been evaluated. Passage contents are not printed by the CLI,
+limiting precise manual verification of their use in generated answers.
 
 ## Disclaimer
 

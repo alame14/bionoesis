@@ -34,14 +34,18 @@ def build_prompt(question: str, protein: Protein) -> str:
     )
 
 
-def select_context(question: str, protein: Protein) -> Protein:
-    """Fit complete annotations, covering each category before adding more."""
+def ordered_knowledge(protein: Protein):
+    """Cover each category before adding more annotations."""
     groups = [[item for item in protein.knowledge if item.category == category]
               for category in CATEGORIES]
-    ordered = [group[i] for i in range(max(map(len, groups), default=0))
-               for group in groups if i < len(group)]
+    return [group[i] for i in range(max(map(len, groups), default=0))
+            for group in groups if i < len(group)]
+
+
+def select_context(question: str, protein: Protein) -> Protein:
+    """Fit complete annotations, covering each category before adding more."""
     selected = []
-    for item in ordered:
+    for item in ordered_knowledge(protein):
         candidate = replace(protein, knowledge=selected + [item],
                             omitted_count=len(protein.knowledge) - len(selected) - 1)
         if len(build_prompt(question, candidate)) <= MAX_CONTEXT_CHARACTERS:

@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+import time
 
 from direct import answer_direct
 from llm import DEFAULT_MODEL, OLLAMA_URL
@@ -21,7 +22,7 @@ def main() -> None:
                         help="Europe PMC request timeout in seconds (default: 60)")
     parser.add_argument("--uniprot-timeout", type=float, default=60,
                         help="UniProt request timeout in seconds (default: 60)")
-    parser.add_argument("--mode", choices=("direct", "document", "graph"), default="direct")
+    parser.add_argument("--mode", choices=("direct", "document", "graph", "hybrid"), default="direct")
     parser.add_argument("--language", choices=("auto", "fr", "en"), default="auto",
                         help="Answer language (default: same language as question)")
     parser.add_argument("--limit", type=int, default=10, help="Maximum Europe PMC records (default: 10)")
@@ -70,8 +71,21 @@ def main() -> None:
     )
     passages = []
     structured = None
+    hybrid_context = None
+    pipeline_start = time.perf_counter()
     try:
-        if args.mode == "document":
+        if args.mode == "hybrid":
+            from hybrid import answer_hybrid
+
+            result, hybrid_context = answer_hybrid(
+                args.question, args.protein, model=args.model,
+                limit=args.limit, abstracts_only=args.abstracts_only, top_k=args.top_k,
+                language=args.language, timeout=args.timeout, max_tokens=args.max_tokens,
+                document_timeout=args.document_timeout, uniprot_timeout=args.uniprot_timeout,
+            )
+            passages = hybrid_context.passages
+            structured = hybrid_context.protein
+        elif args.mode == "document":
             from document import answer_document
 
             result, passages = answer_document(
@@ -98,7 +112,17 @@ def main() -> None:
             )
     except (requests.RequestException, ValueError) as error:
         print(f"[ERROR] Request failed: {error}", file=sys.stderr)
+        print(f"Pipeline duration: {time.perf_counter() - pipeline_start:.2f} s", file=sys.stderr)
         raise SystemExit(1) from error
+    pipeline_duration = time.perf_counter() - pipeline_start
+    print(f"\nPipeline duration: {pipeline_duration:.2f} s")
+    if hybrid_context is not None:
+        print(f"Hybrid prompt characters: {hybrid_context.prompt_characters}")
+        print(f"Passages included: {len(passages)} | omitted for context size: {hybrid_context.omitted_passages}")
+        print(f"Annotations included: {len(structured.knowledge)} | omitted for context size: {structured.omitted_count}")
+        if bool(passages) != bool(structured.knowledge):
+            source = "Europe PMC" if passages else "UniProt"
+            print(f"[WARNING] Hybrid answer relies on a single knowledge source: {source}.")
     if structured is not None:
         print("\n--- Retrieved structured sources (annotation numbers) ---")
         print(f"{structured.accession} | {structured.name} | {structured.gene}")
@@ -107,7 +131,8 @@ def main() -> None:
         if structured.omitted_count:
             print(f"Annotations omitted for context size: {structured.omitted_count}")
         for i, item in enumerate(structured.knowledge, 1):
-            print(f"[{i}] {item.category}: {item.value}")
+            label = f"G{i}" if hybrid_context is not None else str(i)
+            print(f"[{label}] {item.category}: {item.value}")
             print(f"    UniProt field: {item.field}")
             for evidence in item.evidence:
                 print(f"    Evidence: {evidence}")
@@ -126,14 +151,15 @@ def main() -> None:
         print("\n--- Retrieved references (passage numbers) ---")
         for i, passage in enumerate(passages, 1):
             doc = passage.document
-            print(f"[{i}] {doc.title} ({doc.year}) — {doc.authors}")
+            label = f"D{i}" if hybrid_context is not None else str(i)
+            print(f"[{label}] {doc.title} ({doc.year}) — {doc.authors}")
             print(f"    {doc.identifier} | {doc.content_type} | score: {passage.score:.3f}")
             print(f"    {doc.url}")
             if doc.doi:
                 print(f"    DOI: {doc.doi}")
     print("\n--- Generation metrics ---")
     print(f"Model: {result.model}")
-    print(f"Total duration: {result.total_duration:.2f} s")
+    print(f"Ollama total duration: {result.total_duration:.2f} s")
     print(f"Generated tokens: {result.eval_count}")
     if result.eval_duration > 0:
         print(f"Generation speed: {result.eval_count / result.eval_duration:.2f} tokens/s")

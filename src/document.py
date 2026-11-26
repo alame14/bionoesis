@@ -18,11 +18,10 @@ def build_prompt(question: str, protein: str, passages: list[Passage]) -> str:
     )
 
 
-def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
-                    limit: int = 10, abstracts_only: bool = False, top_k: int = 5,
-                    language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
-                    document_timeout: float = 60):
-    """Retrieve and rank scientific evidence before generating an answer."""
+def retrieve_passages(question: str, protein: str, limit: int = 10,
+                      abstracts_only: bool = False, top_k: int = 5,
+                      document_timeout: float = 60) -> list[Passage]:
+    """Retrieve and rank passages without generating an answer."""
     documents = retrieve_documents(
         protein, question, limit, abstracts_only, document_timeout=document_timeout
     )
@@ -30,7 +29,7 @@ def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
     log(f"Created {len(passages)} passages (up to 500 characters each).")
     if not passages:
         log("No accessible evidence found; generation skipped.")
-        return None, []
+        return []
     from sentence_transformers import SentenceTransformer
 
     log(f"Loading embedding model: {EMBEDDING_MODEL}...")
@@ -38,6 +37,18 @@ def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
     log("Embedding and ranking passages...")
     selected = semantic_search(f"{protein}: {question}", passages, encoder, top_k)
     log(f"Selected {len(selected)} passages, {sum(len(p.text) for p in selected)} context characters.")
+    return selected
+
+
+def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
+                    limit: int = 10, abstracts_only: bool = False, top_k: int = 5,
+                    language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
+                    document_timeout: float = 60):
+    """Retrieve and rank scientific evidence before generating an answer."""
+    selected = retrieve_passages(question, protein, limit, abstracts_only, top_k,
+                                 document_timeout)
+    if not selected:
+        return None, []
     log(f"Generating answer with {model}...")
     return generate_answer(
         build_prompt(question, protein, selected), model=model, language=language,
