@@ -1,189 +1,258 @@
 # BioNoesis
 
-**Exploring Biological Knowledge with Small Language Models and Hybrid Retrieval**
+**Exploring biological knowledge with small language models and hybrid retrieval**
 
-## Overview
+BioNoesis is an exploratory research prototype for question answering about human proteins using small language models and hybrid retrieval.
+It combines scientific literature from Europe PMC, structured biological knowledge from UniProt, semantic retrieval, and local language model inference.
+The project aims to investigate how different retrieval strategies influence answer quality, source grounding, and computational efficiency.
 
-BioNoesis is an experimental question-answering system designed to explore
-biological knowledge by combining structured knowledge, scientific literature,
-semantic search, and locally executed Small Language Models (SLMs).
+## Available modes
 
-The project investigates hybrid Retrieval-Augmented Generation (RAG)
-architectures, with an initial focus on human proteins.
+| Mode | Evidence used |
+|---|---|
+| `direct` (default) | Model knowledge only; no external retrieval |
+| `document` | Europe PMC passages ranked by semantic similarity |
+| `graph` | Human protein annotations retrieved through UniProt REST JSON |
+| `hybrid` | Selected Europe PMC passages and UniProt annotations in one prompt |
 
-## Objectives
+All modes use one local Ollama generation when an answer is generated. Retrieval
+modes display source references separately from the answer. Pipeline duration,
+Ollama duration, generated token count, and generation speed are reported.
 
-- Combine structured knowledge and scientific literature.
-- Explore hybrid RAG and GraphRAG approaches.
-- Generate grounded answers using local language models.
-- Preserve knowledge provenance and source traceability.
-- Evaluate retrieval strategies and computational performance.
+Despite its name, `graph` does not build or traverse a knowledge graph. There is
+no local RDF database or SPARQL service. GO and Reactome identifiers are
+cross-references from UniProt, not independently queried sources.
 
-## Retrieval Modes
 
-Four modes are available:
+## Prerequisites
 
-- `direct`: generation without external knowledge.
-- `document`: document retrieval and semantic search.
-- `graph`: structured knowledge retrieval.
-- `hybrid`: combination of document and structured knowledge retrieval.
+- Python 3.12 with `pip` and virtual environment support.
+- [Ollama](https://ollama.com/download) with the `qwen3.5:2b` model.
+- Internet access for dependency installation, model downloads, and external
+  knowledge retrieval.
+- Sufficient disk space and memory for Python dependencies and local models.
 
-## Knowledge Sources
+BioNoesis supports CPU-only execution. The initial experiments were conducted
+on Linux without a dedicated GPU. The generation model used approximately
+2.7 GB of disk space.
 
-Initial knowledge sources:
+Minimum hardware requirements have not yet been established.
 
-- UniProt
-- Europe PMC
+## Installation
 
-## Technologies
-
-- Python
-- Ollama
-- Sentence Transformers
-- RDFLib
-- RDF / SPARQL
-- REST APIs
-
-## Project Status
-
-### Running the prototype
-
-With the Python dependencies installed, start Ollama and make sure
-`qwen3.5:2b` is available. From the repository root:
+Clone the repository:
 
 ```bash
-python src/main.py --protein ANXA2 --question "Quel est le rôle d'ANXA2 ?"
-python src/main.py --mode document --abstracts-only --protein ANXA2 --question "Quel est le rôle d'ANXA2 ?"
-python src/main.py --mode document --language en --abstracts-only --protein ANXA2 --question "What is the role of ANXA2?"
-python src/main.py --mode graph --language en --protein ANXA2 --question "What is the role of ANXA2?"
-python src/main.py --mode hybrid --language en --abstracts-only --protein ANXA2 --question "What is the role of ANXA2 in fibrinolysis?"
+git clone https://github.com/alame14/bionoesis.git
+cd bionoesis
 ```
 
-Answers default to the language of the question. Use `--language fr` or
-`--language en` to override this behavior (`auto` is the default). This setting
-affects answer generation only; it does not translate document searches or
-retrieved knowledge.
-
-Use `--timeout 600` to change the Ollama generation timeout in seconds
-(default: 300, must be positive). This applies to all modes, not to external
-retrieval requests. A generation timeout reports an explicit error and exits
-with a nonzero status. Ollama thinking remains disabled (`think: false`).
-
-Use `--max-tokens 1024` to set the maximum generated tokens (default: 1024,
-must be positive). All modes send this limit as Ollama's `options.num_predict`.
-If Ollama returns `done_reason: length`, the CLI warns that the answer may be
-incomplete. When the completion reason is absent, truncation is not inferred
-from token counts alone. Timeout and token limits are independent settings.
-
-`--document-timeout 60` controls each Europe PMC request (default: 60 seconds),
-independently of Ollama's `--timeout`. Document requests retry once after a
-2-second delay on a timeout or connection error. Each attempt logs its response
-time or failure; a definitive network failure reports an explicit error and
-exits with a nonzero status. HTTP errors are not retried. The same document
-timeout applies to search and full-text retrieval.
-
-Document mode searches Europe PMC for up to 10 records (`--limit`) and selects
-up to 5 passages (`--top-k`). Without `--abstracts-only`, it attempts to retrieve
-available full-text XML, falling back to abstracts where needed. It does not
-download paywalled articles. If the protein-and-question search has no results,
-it retries with the protein alone before semantic ranking. English scientific
-questions generally work better for the initial literature search.
-
-The document mode has been validated end to end with abstracts. Full-text
-retrieval is implemented but has not yet been validated against live full-text
-responses. Automatic answer-language selection can be unreliable; explicit
-`--language fr` and `--language en` choices work. Generated answers are not
-guaranteed to be scientifically faithful to their sources and may contain
-incorrect or reversed biological relationships. Retrieved-publication
-diversity is currently limited, and Europe PMC response times can vary
-substantially. Review references and generated claims before use.
-
-The embedding model `intfloat/multilingual-e5-small` is downloaded on first use
-unless already cached. Europe PMC receives the protein and question; embeddings
-and answer generation run locally. Retrieved references are displayed separately
-from the generated answer; citations and factual accuracy still require review.
-
-Offline tests (requires pytest in addition to the application dependencies):
+Create and activate an isolated Python environment on Linux/macOS:
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+```
+
+For CPU-only Linux, install the CPU build of PyTorch first to avoid downloading
+the much larger CUDA dependencies from the default package index:
+
+```bash
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+```
+
+For other hardware/platforms, select a build using the
+[PyTorch installation guide](https://pytorch.org/get-started/locally/).
+Then install BioNoesis dependencies:
+
+```bash
+python -m pip install -r requirements.txt
+python -m pip check
+```
+
+Alternatively, use an isolated Conda environment with Python 3.12 and run the same
+`python -m pip` commands. Do not mix packages from unrelated environments.
+
+### Local models
+
+Start Ollama using its application or service. If it is not already running,
+run the following in a separate terminal:
+
+```bash
+ollama serve
+```
+
+Download and inspect the generation model:
+
+```bash
+ollama pull qwen3.5:2b
+ollama list
+```
+
+BioNoesis connects to `http://localhost:11434`. The CLI checks that Ollama is
+reachable and that the exact requested model name is installed. It does not pull
+generation models automatically. Generation is non-streaming, with `think: false`.
+
+`document` and `hybrid` automatically download
+[`intfloat/multilingual-e5-small`](https://huggingface.co/intfloat/multilingual-e5-small)
+from Hugging Face on first use unless it is already cached. Embedding computation
+is local. `direct` and `graph` do not load the embedding model. Model files are
+stored in the tools' caches, not distributed with this repository.
+
+## Usage
+
+Run commands from the repository root with the environment activated:
+
+```bash
+python src/main.py --help
+python src/main.py --mode direct --language en --protein ANXA2 \
+  --question "What is the role of ANXA2 in fibrinolysis?"
+python src/main.py --mode document --abstracts-only --language en --protein ANXA2 \
+  --question "What is the role of ANXA2 in fibrinolysis?"
+python src/main.py --mode graph --language en --protein ANXA2 \
+  --question "What is the role of ANXA2 in fibrinolysis?"
+python src/main.py --mode hybrid --abstracts-only --language en --protein ANXA2 \
+  --question "What is the role of ANXA2 in fibrinolysis?"
+```
+
+For structured retrieval, an accession can identify the protein explicitly:
+
+```bash
+python src/main.py --mode graph --language en --protein P07355 \
+  --question "What are the subcellular locations of ANXA2?"
+```
+
+`graph` and `hybrid` accept exact human gene symbols or UniProt accessions. Gene
+searches prefer reviewed entries, falling back to unreviewed entries if needed;
+ambiguous matches require an accession. Unknown or non-human entries stop these
+modes without generation. `document` uses the supplied identifier as a search
+term without UniProt resolution; `hybrid` searches with the resolved gene symbol
+(or accession if no symbol is available).
+
+The examples reproduce the procedure, not exact answers or source selections.
+Live databases, model revisions, generation variability, and hardware affect
+results. See [Exploratory experiments](docs/EXPERIMENTS.md) for the initial comparison.
+
+### Parameters
+
+| Option | Default | Purpose |
+|---|---|---|
+| `--question` | Required | Biological question |
+| `--protein` | Required | Explicit protein identifier |
+| `--mode` | `direct` | `direct`, `document`, `graph`, or `hybrid` |
+| `--model` | `qwen3.5:2b` | Exact installed Ollama model name |
+| `--language` | `auto` | Answer language: `auto`, `en`, or `fr` |
+| `--timeout` | `300` | Ollama generation request timeout, seconds |
+| `--max-tokens` | `1024` | Maximum output tokens (`options.num_predict`) |
+| `--document-timeout` | `60` | Timeout per Europe PMC request, seconds |
+| `--uniprot-timeout` | `60` | Timeout per UniProt request, seconds |
+| `--limit` | `10` | Maximum Europe PMC search records |
+| `--top-k` | `5` | Maximum semantically ranked passages |
+| `--abstracts-only` | Disabled | Skip full-text retrieval |
+
+Numeric limits and timeouts must be positive. Source-specific parameters apply
+only to modes using that source. Alternative generation models can be selected,
+but compatibility and answer quality have not been systematically evaluated.
+
+Prefer an English scientific question and explicit `--language en` for the
+documented examples. Language selection affects generation only: questions and
+retrieved evidence are not translated. Automatic language selection can be unreliable.
+
+Without `--abstracts-only`, Europe PMC retrieval attempts available full-text XML
+and otherwise uses abstracts where possible; it does not bypass paywalls. Full-text
+retrieval is implemented and covered with mocked responses, but has not been
+validated against live full-text responses. The examples therefore use abstracts.
+
+### Output and error handling
+
+BioNoesis provides:
+
+- Generated answers.
+- Source references for retrieval-based modes.
+- Execution times and generation metrics.
+- Progress information, warnings, and error messages.
+
+Hybrid retrieval distinguishes documentary references (`[D1]`) from structured
+knowledge references (`[G1]`).
+
+Source references identify retrieved evidence but do not guarantee the accuracy
+of generated citations.
+
+Retrieval modes do not generate an answer when no evidence is available.
+Hybrid retrieval can operate with a single non-empty source, provided no
+source request has failed.
+
+See the [architecture guide](docs/ARCHITECTURE.md) for detailed error handling
+and retrieval behavior.
+
+### Data privacy
+
+Answer generation and embedding computation run locally.
+
+Retrieval modes send requests to external knowledge sources:
+
+- Europe PMC receives the protein search term and the question.
+- UniProt receives the protein identifier.
+
+Model downloads also contact their respective hosting services.
+
+Avoid submitting confidential questions to external retrieval services.
+
+## Tests
+
+Install the development requirements into the same isolated environment:
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pip check
 python -m pytest -q
 ```
 
-All four modes report wall-clock pipeline duration (excluding the preliminary
-Ollama availability check), separately from Ollama's generation metrics.
-Detailed stage timings are not collected yet.
+The tests simulate HTTP, embeddings, and generation: running them requires neither
+Ollama nor network access or model downloads. Dependency installation still needs
+network access unless packages are available locally. They verify software behavior,
+not scientific answer quality or live-service availability.
 
-Early development.
+## Current limitations
 
-Current milestone: **v0.1.0 — Hybrid RAG Prototype**
+BioNoesis is an early-stage research prototype.
 
-### Structured knowledge mode
+- Scientific accuracy and citation fidelity are not guaranteed.
+- Structured knowledge retrieval currently relies on UniProt annotations.
+- Retrieval and context selection strategies remain preliminary.
+- Live full-text retrieval has not yet been validated.
+- Experimental evaluation is limited to an initial exploratory comparison.
+- External data sources and model revisions may affect reproducibility.
 
-`graph` retrieves human protein annotations through the UniProt REST JSON API;
-it does not require a local RDF graph or SPARQL server. `--protein` accepts an
-exact gene symbol (such as `ANXA2`) or a UniProt accession (such as `P07355`).
-Gene searches prefer reviewed entries and fall back to unreviewed entries only
-when none are reviewed. Ambiguous matches require an explicit accession;
-non-human accessions and unresolved identifiers are rejected without generation.
+See [Exploratory experiments](docs/EXPERIMENTS.md) for detailed observations
+and experimental limitations.
 
-The context includes available function, subcellular location, pathway and
-disease annotations, plus GO and Reactome cross-references. These external
-databases are not queried. Annotation numbers, original UniProt field paths,
-entry URLs and available evidence qualifiers are displayed separately from the
-answer. Missing annotations do not imply that a biological relationship is absent.
-The prompt is limited to 6,000 characters, retaining complete annotations and
-covering categories before adding more. Omitted annotations are counted explicitly;
-displayed annotation numbers correspond to the evidence actually sent to the model.
-This character budget is a heuristic, not a guaranteed token-window fit for every
-model or question. No question-dependent ranking is performed.
-The model is instructed to acknowledge insufficient evidence, but scientific
-faithfulness and citation accuracy still require manual review.
+BioNoesis is intended for research and experimentation, not clinical
+decision-making.
 
-`--uniprot-timeout 60` controls each UniProt request independently of generation.
-HTTP and transport failures are reported without automatic retries or fallback
-to direct mode. UniProt receives the protein identifier, not the question;
-generation runs locally and no embedding model is loaded in graph mode.
-Existing language, generation timeout, token limit and generation metrics also
-apply to this mode, along with wall-clock pipeline duration.
+## Documentation
 
-### Hybrid mode
+- [Architecture and maintenance guide](docs/ARCHITECTURE.md)
+- [Exploratory experiments and limitations](docs/EXPERIMENTS.md)
 
-`hybrid` resolves the human protein through UniProt first, then uses its gene
-symbol (or accession when no symbol is available) for the existing Europe PMC
-search and semantic selection. It combines literature passages and UniProt
-annotations in one prompt and performs exactly one local generation.
-Literature references use `[D1]`, `[D2]`, etc.; structured annotations use
-`[G1]`, `[G2]`, etc. Displayed evidence corresponds to the selected context.
+## License
 
-`MAX_CONTEXT_CHARACTERS` in `src/hybrid.py` sets the initial 6,000-character
-budget, including instructions, answer-language instruction, question,
-metadata, references and evidence. The remaining space is initially split
-equally between sources; unused space is reassigned. Complete passages and
-annotations are retained, with explicit omission counts. This is a character
-heuristic, not a guarantee of fitting Ollama's token window; output tokens are
-controlled independently by `--max-tokens`.
+BioNoesis is released under the [MIT License](LICENSE).
 
-An empty source permits generation from the other source, with an explicit
-single-source warning. If no evidence fits, generation is skipped. Identity
-resolution errors and source HTTP/network errors stop the pipeline without
-partial generation or fallback to `direct`. Existing source timeouts and Europe
-PMC retry behavior are unchanged. Embeddings and generation remain local.
-Scientific faithfulness, citation correctness and recognition of insufficient
-evidence still require manual review. Technical end-to-end validation succeeded
-for ANXA2 (fibrinolysis) and P07355 (subcellular locations, resolved to ANXA2),
-combining both sources in prompts of 5,841 and 5,935 characters. Each retained
-4 of 5 ranked passages and 6 of 69 annotations. An unknown identifier stopped
-the pipeline before document retrieval or generation. This validation used
-abstracts, not full text, and does not establish scientific answer quality.
+The Ollama interface and retrieval components build on the author's WikiRAG
+prototype.
 
-Observed limitations include unjustified abstention, annotation and reference
-misinterpretation, unsupported claims of disagreement between sources, repetition,
-and insufficiently targeted literature selection (including species relevance).
-The shared budget substantially reduces structured evidence; alternative budget
-allocations have not been evaluated. Passage contents are not printed by the CLI,
-limiting precise manual verification of their use in generated answers.
+Third-party packages, models, and retrieved knowledge remain subject to their
+respective licenses and terms of use.
 
-## Disclaimer
+Models and retrieved knowledge are **not** relicensed under MIT:
 
-BioNoesis is an experimental research prototype, not a clinical
-decision-support system.
+| External resource | Applicable terms |
+|---|---|
+| [Qwen3.5:2b](https://ollama.com/library/qwen3.5:2b) | Apache-2.0 as listed by the model distributor; check the installed artifact |
+| [Multilingual E5 small](https://huggingface.co/intfloat/multilingual-e5-small) | MIT as listed in the model card |
+| [UniProt](https://www.uniprot.org/help/license) | CC BY 4.0 for copyrightable database content; retain attribution and check additional rights |
+| [Europe PMC](https://europepmc.org/Copyright) | Publication-specific copyright and reuse terms; API access is not blanket permission to redistribute text |
+
+No model weights or retrieved publication corpus are included. Any redistribution
+of external content must comply with its own terms and attribution requirements.
