@@ -149,6 +149,8 @@ results. See [Exploratory experiments](docs/EXPERIMENTS.md) for the initial comp
 | `--limit` | `10` | Maximum Europe PMC search records |
 | `--top-k` | `5` | Maximum semantically ranked passages |
 | `--abstracts-only` | Disabled | Skip full-text retrieval |
+| `--show-context` | Disabled | Inspect selected evidence, provenance, scores, and the exact context used |
+| `--export PATH` | Disabled | Save a completed experiment as JSON; the file must not exist |
 
 Numeric limits and timeouts must be positive. Source-specific parameters apply
 only to modes using that source. Alternative generation models can be selected,
@@ -184,6 +186,51 @@ source request has failed.
 
 See the [architecture guide](docs/ARCHITECTURE.md) for detailed error handling
 and retrieval behavior.
+
+### Context inspection and experiment export
+
+Both options work independently or together in all four modes:
+
+```bash
+mkdir -p experiments
+python src/main.py --mode hybrid --abstracts-only --language en --protein ANXA2 \
+  --question "What is the role of ANXA2 in fibrinolysis?" \
+  --show-context --export experiments/anxa2-hybrid-01.json
+```
+
+Choose a new filename for every run. BioNoesis refuses to overwrite files and
+does not create parent directories. Write/serialization errors produce an explicit
+error and a nonzero exit status; an incomplete file created by the failed write is
+removed. The answer remains visible if export fails after generation.
+
+`--show-context` displays selected passages and annotations with their citation
+labels, references, available similarity scores, and the exact evidence context.
+Structured annotations have no similarity score. Direct mode explicitly reports
+that no external knowledge is used.
+
+JSON schema `1.0` records the UTC start timestamp, question, input/resolved protein,
+mode, applicable execution configuration, requested/reported generation models,
+embedding model usage, selected evidence, references, exact context, final prompt
+(including the language instruction), answer, and existing metrics. Scores retain
+their original precision. Labels match the prompt: `1`, `2`, etc. for document or
+graph, and `D1`/`G1`, etc. for hybrid. References are retained per selected item,
+even when several passages come from the same publication. Full documents and
+discarded evidence are not exported.
+
+Exports cover `completed` and `no_evidence` outcomes, not interrupted executions.
+With no evidence, generation is skipped and prompt/context/answer are `null`.
+Direct mode has a prompt and answer but a `null` external context. Empty lists
+mean no selected evidence; non-applicable configuration/model sections are `null`.
+Unavailable generation metrics are `null`; documentary omission counts are `null`
+outside hybrid because no context-budget omission count exists there. Empty
+bibliographic strings preserve the source values, rather than inventing metadata.
+Embedding usage can be true even if hybrid subsequently omits every passage.
+
+The conventional `experiments/` directory is ignored by Git. Arbitrary export
+paths are **not** automatically ignored: use this directory or a location outside
+the repository. Exports contain questions, answers, and retrieved evidence; treat
+them as potentially sensitive and respect publication reuse terms. See the
+[architecture guide](docs/ARCHITECTURE.md#experiment-export-schema-10) for the format.
 
 ### Data privacy
 

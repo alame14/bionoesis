@@ -40,3 +40,6 @@ sources/
 
 # Temporary files
 tmp/
+
+# Local experiment exports
+/experiments/

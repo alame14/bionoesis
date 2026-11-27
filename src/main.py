@@ -3,6 +3,7 @@
 import argparse
 import sys
 import time
+from datetime import datetime, timezone
 
 from direct import answer_direct
 from llm import DEFAULT_MODEL, OLLAMA_URL
@@ -28,6 +29,8 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=10, help="Maximum Europe PMC records (default: 10)")
     parser.add_argument("--top-k", type=int, default=5, help="Maximum context passages (default: 5)")
     parser.add_argument("--abstracts-only", action="store_true", help="Use abstracts only instead of available full texts")
+    parser.add_argument("--show-context", action="store_true", help="Inspect selected evidence and the exact context")
+    parser.add_argument("--export", metavar="PATH", help="Export a completed experiment to a new JSON file")
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
@@ -73,6 +76,7 @@ def main() -> None:
     structured = None
     hybrid_context = None
     pipeline_start = time.perf_counter()
+    timestamp = datetime.now(timezone.utc).isoformat()
     try:
         if args.mode == "hybrid":
             from hybrid import answer_hybrid
@@ -115,6 +119,14 @@ def main() -> None:
         print(f"Pipeline duration: {time.perf_counter() - pipeline_start:.2f} s", file=sys.stderr)
         raise SystemExit(1) from error
     pipeline_duration = time.perf_counter() - pipeline_start
+    experiment = None
+    if args.show_context or args.export:
+        from experiment import build_experiment, show_context
+
+        experiment = build_experiment(args, result, passages, structured, hybrid_context,
+                                      pipeline_duration, timestamp)
+        if args.show_context:
+            show_context(experiment)
     print(f"\nPipeline duration: {pipeline_duration:.2f} s")
     if hybrid_context is not None:
         print(f"Hybrid prompt characters: {hybrid_context.prompt_characters}")
@@ -138,6 +150,8 @@ def main() -> None:
                 print(f"    Evidence: {evidence}")
     if result is None:
         print("[INFO] No answer generated: no evidence available in the context.", file=sys.stderr)
+        if args.export:
+            write_export(args.export, experiment)
         return
     print()
     print(result.answer)
@@ -163,6 +177,19 @@ def main() -> None:
     print(f"Generated tokens: {result.eval_count}")
     if result.eval_duration > 0:
         print(f"Generation speed: {result.eval_count / result.eval_duration:.2f} tokens/s")
+    if args.export:
+        write_export(args.export, experiment)
+
+
+def write_export(path, experiment):
+    """Report export failures without hiding the generated answer."""
+    from experiment import export_experiment
+
+    try:
+        export_experiment(path, experiment)
+    except (OSError, ValueError, TypeError, UnicodeError) as error:
+        print(f"[ERROR] Cannot export experiment to '{path}': {error}", file=sys.stderr)
+        raise SystemExit(1) from error
 
 
 if __name__ == "__main__":

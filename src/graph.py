@@ -10,13 +10,19 @@ from uniprot import CATEGORIES, Protein, retrieve_protein
 MAX_CONTEXT_CHARACTERS = 6000
 
 
-def build_prompt(question: str, protein: Protein) -> str:
-    """Build a numbered context retaining annotation qualifiers and provenance."""
-    context = "\n\n".join(
+def build_context(protein: Protein) -> str:
+    """Render selected annotations with their original provenance."""
+    return "\n\n".join(
         f"[{i}] {item.category}: {item.value}\nSource: {protein.url} | {item.field}\n"
         f"Evidence: {json.dumps(item.evidence, ensure_ascii=False)}"
         for i, item in enumerate(protein.knowledge, 1)
     )
+
+
+def build_prompt(question: str, protein: Protein, context: str | None = None) -> str:
+    """Build a numbered context retaining annotation qualifiers and provenance."""
+    if context is None:
+        context = build_context(protein)
     missing = ", ".join(category for category in CATEGORIES
                         if not any(item.category == category for item in protein.knowledge))
     return (
@@ -70,5 +76,6 @@ def answer_graph(question: str, protein: str, model: str = DEFAULT_MODEL,
     if not resolved.knowledge:
         return None, resolved
     print(f"[INFO] Generating answer with {model}...", file=sys.stderr, flush=True)
-    return generate_answer(build_prompt(question, resolved), model=model, language=language,
-                           timeout=timeout, max_tokens=max_tokens), resolved
+    context = build_context(resolved)
+    return generate_answer(build_prompt(question, resolved, context), model=model, language=language,
+                           timeout=timeout, max_tokens=max_tokens, context=context), resolved

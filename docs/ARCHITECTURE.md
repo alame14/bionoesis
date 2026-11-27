@@ -47,6 +47,7 @@ Retrieval failures propagate to the CLI rather than silently changing modes.
 | `src/graph.py` | Select complete annotations across categories and build a structured prompt |
 | `src/hybrid.py` | Resolve identity first; combine both evidence types within a shared prompt budget |
 | `src/llm.py` | Add language instruction; call Ollama; normalize generation metrics |
+| `src/experiment.py` | Inspect retained context; serialize selected evidence and create exclusive JSON exports |
 | `tests/test_*.py` | Offline tests using HTTP, embedding, and generation mocks |
 
 The project runs as `python src/main.py`; it is not an installable Python package.
@@ -64,6 +65,12 @@ is a development dependency. No RDFLib or SPARQL stack is used.
 | `Protein` | Resolved accession, name, gene, organism, reviewed status, annotations, omission count; derived entry URL |
 | `HybridContext` | Selected `Protein` and passages, omitted passage count, full prompt character count |
 | `GenerationResult` | Model name, answer, Ollama total duration, output token count, output evaluation duration, optional completion reason |
+
+`GenerationResult` also retains the final HTTP prompt and optional external evidence
+context. Evidence renderers build that context before generation; the same string
+is embedded in the prompt and retained for inspection/export. The Ollama client
+retains the prompt after adding the language instruction, directly from the value
+used in the request payload. Neither value is reconstructed after generation.
 
 `answer_direct` returns a `GenerationResult`. The retrieval modes return
 `(result, evidence)`, where evidence is a passage list, `Protein`, or `HybridContext`.
@@ -207,8 +214,58 @@ The current implementation does not include a persistent index, retrieval
 cache, or local knowledge graph.
 
 Automatic entity and intent detection, graph enrichment, advanced retrieval,
-result export, and systematic experimental evaluation remain outside the
+and systematic experimental evaluation remain outside the
 scope of this initial prototype.
+
+## Experiment export (schema 1.0)
+
+`--show-context` and `--export PATH` consume the same retained execution data.
+Without either option, no export representation is built and normal output is
+unchanged. Export happens after normal answer/metrics display, or before the
+normal return for a no-evidence outcome. Technical pipeline failures do not export.
+The pipeline duration still excludes final display and export.
+
+| Key | Meaning |
+|---|---|
+| `schema_version` | `"1.0"`; independent of the application version |
+| `timestamp` | Pipeline start, ISO 8601 UTC with timezone |
+| `status` | `completed` or `no_evidence` |
+| `question`, `mode` | Original question and selected mode |
+| `protein` | `input` identifier; `resolved` UniProt identity or `null` |
+| `configuration` | Generation settings; applicable documentary/structured settings; existing prompt budget and language-prefix accounting where applicable |
+| `models` | Requested/reported generation names; configured embedding name and actual usage, or `null` if not applicable |
+| `retrieval.structured` | Selected category/value/field/evidence and `reference_id` |
+| `retrieval.documentary` | Selected text, exact similarity `score`, and `reference_id` |
+| `retrieval.omissions` | Structured/documentary context-budget omissions; `null` where not available/applicable |
+| `context` | Exact rendered external evidence used for generation; `null` in direct mode or without generation |
+| `prompt` | Exact Ollama request prompt, including language prefix; `null` without generation |
+| `answer` | Generated response or `null` |
+| `references` | Per-citation source metadata, keyed by `id`; UniProt includes URL/field, Europe PMC includes identifier/title/authors/year/URL/content type/DOI |
+| `metrics` | Pipeline seconds, generation metrics or `null`, hybrid prompt characters or `null` |
+
+Generation metrics contain `total_duration_seconds`, `eval_count`,
+`eval_duration_seconds`, `tokens_per_second` (null for nonpositive evaluation
+duration), and `done_reason`. These reuse existing values, not new instrumentation.
+Hybrid prompt characters retain their existing meaning even when generation is
+skipped. References identify supplied evidence, not verified citations in the answer.
+
+Reference IDs use the prompt's citation namespaces. Arrays preserve selection
+order. Multiple passages from one publication keep distinct citation IDs. There
+are no fabricated structured scores, full-document dumps, discarded annotations,
+or inferred biological metadata. Empty source strings remain empty. Consumers
+should tolerate new fields in future schema revisions.
+
+The writer serializes and UTF-8 encodes the complete payload before opening the
+destination. Nonfinite JSON numbers are rejected. Exclusive file creation prevents
+overwrites; parent directories must already exist. If writing/flushing/closing
+fails, the newly created file is removed. Errors are reported on stderr with exit
+status 1. This is failure cleanup, not crash-safe transactional storage: abrupt
+process termination or filesystem failure preventing deletion can leave a partial
+file. No fsync/durability guarantee is provided.
+
+`/experiments/` is ignored by Git; custom paths require separate care. Exports may
+contain sensitive questions and copyrighted source passages. No model revision,
+database snapshot, or deterministic-generation guarantee is implied.
 
 See [Experiments](EXPERIMENTS.md) for experimental observations and
 explanatory hypotheses.

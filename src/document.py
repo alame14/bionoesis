@@ -5,11 +5,18 @@ from llm import DEFAULT_MODEL, generate_answer
 from retrieval import EMBEDDING_MODEL, Passage, chunk_text, semantic_search
 
 
-def build_prompt(question: str, protein: str, passages: list[Passage]) -> str:
-    """Build a grounded prompt with explicit passage references."""
-    context = "\n\n".join(
+def build_context(passages: list[Passage]) -> str:
+    """Render the selected passages without changing their citation order."""
+    return "\n\n".join(
         f"[{i}] {p.document.title}\n{p.text}" for i, p in enumerate(passages, 1)
     )
+
+
+def build_prompt(question: str, protein: str, passages: list[Passage],
+                 context: str | None = None) -> str:
+    """Build a grounded prompt with explicit passage references."""
+    if context is None:
+        context = build_context(passages)
     return (
         "You are a biological knowledge assistant. Use only "
         "the evidence below. Cite supporting passages as [1], [2], etc. "
@@ -50,8 +57,10 @@ def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
     if not selected:
         return None, []
     log(f"Generating answer with {model}...")
+    context = build_context(selected)
     return generate_answer(
-        build_prompt(question, protein, selected), model=model, language=language,
+        build_prompt(question, protein, selected, context), model=model, language=language,
         timeout=timeout,
         max_tokens=max_tokens,
+        context=context,
     ), selected

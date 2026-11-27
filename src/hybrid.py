@@ -21,6 +21,7 @@ class HybridContext:
     passages: list[Passage]
     omitted_passages: int = 0
     prompt_characters: int = 0
+    embeddings_used: bool = False
 
 
 def document_block(index: int, passage: Passage) -> str:
@@ -34,11 +35,20 @@ def graph_block(index: int, item, protein: Protein) -> str:
             f"Evidence: {json.dumps(item.evidence, ensure_ascii=False)}")
 
 
-def build_prompt(question: str, context: HybridContext) -> str:
-    """Keep literature and structured annotations distinguishable."""
+def build_context(context: HybridContext) -> str:
+    """Render the two evidence sections exactly as included in the prompt."""
     protein = context.protein
     documents = "\n\n".join(document_block(i, p) for i, p in enumerate(context.passages, 1))
     annotations = "\n\n".join(graph_block(i, k, protein) for i, k in enumerate(protein.knowledge, 1))
+    return (f"Scientific literature:\n{documents or 'No evidence included.'}\n\n"
+            f"UniProt annotations:\n{annotations or 'No evidence included.'}")
+
+
+def build_prompt(question: str, context: HybridContext, evidence: str | None = None) -> str:
+    """Keep literature and structured annotations distinguishable."""
+    protein = context.protein
+    if evidence is None:
+        evidence = build_context(context)
     return (
         "You are a biological knowledge assistant. Use only the supplied evidence. "
         "Cite literature as [D1], [D2], etc. and UniProt annotations as [G1], [G2], etc. "
@@ -53,8 +63,7 @@ def build_prompt(question: str, context: HybridContext) -> str:
         f"Question: {question}\n"
         f"Passages omitted for context size: {context.omitted_passages}\n"
         f"Annotations omitted for context size: {protein.omitted_count}\n\n"
-        f"Scientific literature:\n{documents or 'No evidence included.'}\n\n"
-        f"UniProt annotations:\n{annotations or 'No evidence included.'}\n\nAnswer:"
+        f"{evidence}\n\nAnswer:"
     )
 
 
@@ -116,6 +125,7 @@ def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
     passages = retrieve_passages(question, resolved.gene or resolved.accession,
                                  limit, abstracts_only, top_k, document_timeout)
     context = select_context(question, resolved, passages, language)
+    context.embeddings_used = bool(passages)
     log(f"Hybrid context: {len(context.passages)} passages, "
         f"{len(context.protein.knowledge)} annotations, {context.prompt_characters} characters.")
     if not context.passages and not context.protein.knowledge:
@@ -123,5 +133,6 @@ def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
     if not context.passages or not context.protein.knowledge:
         source = "Europe PMC" if context.passages else "UniProt"
         log(f"Hybrid answer relies on a single knowledge source: {source}.")
-    return generate_answer(build_prompt(question, context), model=model, language=language,
-                           timeout=timeout, max_tokens=max_tokens), context
+    evidence = build_context(context)
+    return generate_answer(build_prompt(question, context, evidence), model=model, language=language,
+                            timeout=timeout, max_tokens=max_tokens, context=evidence), context

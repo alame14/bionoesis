@@ -45,7 +45,8 @@ def test_resolution_precedes_document_search_and_one_generation(monkeypatch):
                                           timeout=90, max_tokens=12)
     assert events == ["P07355", "ANXA2"]
     generate.assert_called_once_with(hybrid.build_prompt("Role?", context), model="custom",
-                                     language="fr", timeout=90, max_tokens=12)
+                                     language="fr", timeout=90, max_tokens=12,
+                                     context=hybrid.build_context(context))
     assert result is generate.return_value
     prompt = generate.call_args.args[0]
     assert "[D1] Study" in prompt and "[G1] FUNCTION" in prompt
@@ -143,7 +144,8 @@ def test_document_wrapper_reuses_retrieval_and_forwards_options(monkeypatch):
         abstracts_only=True, top_k=2, language="en", timeout=90, max_tokens=12, document_timeout=15)
     retrieve.assert_called_once_with("Role?", "ANXA2", 3, True, 2, 15)
     generate.assert_called_once_with(document.build_prompt("Role?", "ANXA2", selected),
-        model="custom", language="en", timeout=90, max_tokens=12)
+        model="custom", language="en", timeout=90, max_tokens=12,
+        context=document.build_context(selected))
     assert retained is selected and result is generate.return_value
 
 

@@ -1,0 +1,119 @@
+"""Inspection and portable JSON export of completed experiments."""
+
+import json
+import os
+from pathlib import Path
+
+
+def build_experiment(args, result, passages, protein, hybrid, duration, timestamp):
+    """Serialize only selected evidence and values retained during execution."""
+    references = []
+    documentary = []
+    structured = []
+    for index, passage in enumerate(passages, 1):
+        reference_id = f"D{index}" if args.mode == "hybrid" else str(index)
+        doc = passage.document
+        references.append({"id": reference_id, "source": "Europe PMC",
+                           **{key: getattr(doc, key) for key in
+                              ("identifier", "title", "authors", "year", "url", "content_type", "doi")}})
+        documentary.append({"reference_id": reference_id, "text": passage.text,
+                            "score": passage.score})
+    if protein is not None:
+        for index, item in enumerate(protein.knowledge, 1):
+            reference_id = f"G{index}" if args.mode == "hybrid" else str(index)
+            references.append({"id": reference_id, "source": "UniProt", "url": protein.url,
+                               "field": item.field})
+            structured.append({"reference_id": reference_id, "category": item.category,
+                               "value": item.value, "field": item.field, "evidence": item.evidence})
+    documentary_mode = args.mode in ("document", "hybrid")
+    structured_mode = args.mode in ("graph", "hybrid")
+    embeddings = None
+    if documentary_mode:
+        from retrieval import EMBEDDING_MODEL
+
+        embeddings = {"name": EMBEDDING_MODEL,
+                      "used": hybrid.embeddings_used if hybrid is not None else bool(passages)}
+    generation_metrics = None if result is None else {
+        "total_duration_seconds": result.total_duration,
+        "eval_count": result.eval_count, "eval_duration_seconds": result.eval_duration,
+        "tokens_per_second": (result.eval_count / result.eval_duration
+                              if result.eval_duration > 0 else None),
+        "done_reason": result.done_reason,
+    }
+    from llm import OLLAMA_URL
+
+    configuration = {
+        "generation": {"language": args.language, "timeout_seconds": args.timeout,
+                       "endpoint": OLLAMA_URL, "stream": False, "think": False,
+                       "num_predict": args.max_tokens},
+        "documentary": ({"timeout_seconds": args.document_timeout, "limit": args.limit,
+                         "top_k": args.top_k, "abstracts_only": args.abstracts_only,
+                         "chunk_size_characters": 500} if documentary_mode else None),
+        "structured": ({"timeout_seconds": args.uniprot_timeout} if structured_mode else None),
+    }
+    if structured_mode:
+        if args.mode == "hybrid":
+            from hybrid import MAX_CONTEXT_CHARACTERS
+        else:
+            from graph import MAX_CONTEXT_CHARACTERS
+        configuration["prompt_budget_characters"] = MAX_CONTEXT_CHARACTERS
+        configuration["budget_includes_language_instruction"] = args.mode == "hybrid"
+    return {
+        "schema_version": "1.0", "timestamp": timestamp,
+        "status": "completed" if result is not None else "no_evidence",
+        "question": args.question, "mode": args.mode,
+        "protein": {"input": args.protein, "resolved": None if protein is None else {
+            **{key: getattr(protein, key) for key in
+               ("accession", "name", "gene", "organism", "reviewed")}, "url": protein.url}},
+        "configuration": configuration,
+        "models": {"generation": {"requested": args.model,
+                                  "reported": result.model if result is not None else None},
+                   "embeddings": embeddings},
+        "retrieval": {"structured": structured, "documentary": documentary,
+                      "omissions": {"structured": protein.omitted_count if protein else None,
+                                    "documentary": hybrid.omitted_passages if hybrid else None}},
+        "context": result.context if result is not None else None,
+        "prompt": result.prompt if result is not None else None,
+        "answer": result.answer if result is not None else None,
+        "references": references,
+        "metrics": {"pipeline_duration_seconds": duration, "generation": generation_metrics,
+                    "hybrid_prompt_characters": hybrid.prompt_characters if hybrid else None},
+    }
+
+
+def show_context(experiment):
+    """Display evidence metadata and the exact retained context."""
+    print("\n--- Context inspection ---")
+    if experiment["mode"] == "direct":
+        print("No external knowledge: direct mode.")
+        return
+    references = {item["id"]: item for item in experiment["references"]}
+    for source in ("structured", "documentary"):
+        for item in experiment["retrieval"][source]:
+            reference = references[item["reference_id"]]
+            print(f"[{item['reference_id']}] {json.dumps(reference, ensure_ascii=False)}")
+            print(item.get("text", item.get("value")))
+            if source == "documentary":
+                print(f"Similarity score: {item['score']}")
+            else:
+                print(f"{item['category']} | {item['field']}")
+                print(f"Evidence: {json.dumps(item['evidence'], ensure_ascii=False)}")
+                print("Similarity score: not applicable (structured selection).")
+    print("\n--- Final context used for generation ---")
+    print(experiment["context"] if experiment["context"] is not None
+          else "No context used: no answer generated.")
+
+
+def export_experiment(path, experiment):
+    """Create an export exclusively; remove our file if writing fails."""
+    # Serialize before creating a file, including strict rejection of NaN/Infinity.
+    content = (json.dumps(experiment, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    destination = Path(path)
+    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+    except BaseException:
+        destination.unlink()
+        raise

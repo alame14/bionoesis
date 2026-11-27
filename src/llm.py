@@ -30,11 +30,14 @@ class GenerationResult:
     eval_count: int
     eval_duration: float
     done_reason: str | None = None
+    prompt: str | None = None
+    context: str | None = None
 
 
 def generate_answer(
     prompt: str, model: str = DEFAULT_MODEL, language: str = "auto", timeout: float = 300,
     max_tokens: int = 1024,
+    context: str | None = None,
 ) -> GenerationResult:
     """Generate an answer with a local Ollama model."""
     if timeout <= 0:
@@ -64,4 +67,6 @@ def generate_answer(
         eval_count=data["eval_count"],
         eval_duration=data["eval_duration"] / 1e9,
         done_reason=data.get("done_reason"),
+        prompt=prompt,
+        context=context,
     )
