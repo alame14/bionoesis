@@ -48,11 +48,13 @@ Retrieval failures propagate to the CLI rather than silently changing modes.
 | `src/hybrid.py` | Resolve identity first; combine both evidence types within a shared prompt budget |
 | `src/llm.py` | Add language instruction; call Ollama; normalize generation metrics |
 | `src/experiment.py` | Inspect retained context; serialize selected evidence and create exclusive JSON exports |
+| `src/instrumentation.py` | Collect inclusive durations, retrieval counters, explicit HTTP attempts, and sampled memory |
+| `src/logging_config.py` | Configure application-only console/file handlers with UTC timestamps and experiment IDs |
 | `tests/test_*.py` | Offline tests using HTTP, embedding, and generation mocks |
 
 The project runs as `python src/main.py`; it is not an installable Python package.
-Tests add `src/` to the import path. Runtime dependencies are Requests, NumPy, and
-Sentence Transformers (which brings its own model/runtime dependencies). Pytest
+Tests add `src/` to the import path. Runtime dependencies are Requests, NumPy,
+Sentence Transformers (which brings its own model/runtime dependencies), and psutil. Pytest
 is a development dependency. No RDFLib or SPARQL stack is used.
 
 ## Main data structures and interfaces
@@ -64,7 +66,7 @@ is a development dependency. No RDFLib or SPARQL stack is used.
 | `Knowledge` | Annotation category/value, original UniProt field path, evidence dictionaries |
 | `Protein` | Resolved accession, name, gene, organism, reviewed status, annotations, omission count; derived entry URL |
 | `HybridContext` | Selected `Protein` and passages, omitted passage count, full prompt character count |
-| `GenerationResult` | Model name, answer, Ollama total duration, output token count, output evaluation duration, optional completion reason |
+| `GenerationResult` | Model name, answer, optional Ollama total/load/prompt/output durations, prompt/output token counts, completion reason, retained prompt/context |
 
 `GenerationResult` also retains the final HTTP prompt and optional external evidence
 context. Evidence renderers build that context before generation; the same string
@@ -80,6 +82,13 @@ protein resolution raise exceptions rather than returning a model-only answer.
 Retrieval is reusable without generation through `retrieve_documents`,
 `retrieve_passages`, and `retrieve_protein`; prompt builders and selectors are
 separate functions. These are internal Python interfaces, not a versioned public API.
+
+Orchestrators and acquisition/ranking/generation functions accept an optional
+`metrics: RunMetrics` collector. The CLI passes one collector throughout a run;
+standalone calls create a local collector if none is supplied. Return types and
+evidence dataclasses are unchanged. The collector has no knowledge of CLI arguments,
+JSON export, or evidence contents. Export consumes measurements captured during
+execution rather than reconstructing retrieval statistics from final selections.
 
 ## Processing modes
 
@@ -182,18 +191,166 @@ the completion reason is absent. Language selection does not translate searches.
 - Europe PMC logs each transport attempt and retries a timeout/connection error
   once after two seconds. HTTP errors are not retried. UniProt has no automatic
   retries. Source request timeouts are distinct from generation timeout.
-- The CLI handles Requests exceptions and `ValueError` with a nonzero exit status.
-  This is not exhaustive error handling: malformed XML, missing response fields,
-  or embedding download/runtime failures may surface as uncaught exceptions.
+- The CLI reports ordinary pipeline exceptions with a nonzero exit status,
+  including malformed XML, missing response fields, and embedding failures.
+  It reports exception types, plus numeric HTTP status when available, not arbitrary
+  exception messages/chains, which can contain URLs and credentials. DEBUG diagnostics
+  retain module/function/line locations, not source lines, locals, or exception text.
+  Source validation emits fixed, safe explanations where appropriate.
   A no-evidence outcome skips generation and returns normally, rather than signaling
   a technical failure.
 
 ### Execution metrics
 
 - Pipeline wall-clock time starts after the Ollama preflight and excludes final
-  display. Ollama total duration is separate from output evaluation duration;
-  displayed tokens/s is output token count divided by output evaluation duration.
-  There are no detailed stage, memory, energy, or first-token metrics.
+  display, final memory snapshot, and export. Its historical boundary is preserved.
+  Detailed inclusive stage durations, Ollama metrics, retrieval statistics, and
+  sampled memory complement it. There are no energy or first-token metrics.
+
+## Instrumentation and logging
+
+### Time boundaries and inclusions
+
+All application durations use `time.perf_counter()` and are expressed in seconds.
+Repeated occurrences of a stage accumulate into one value. Unexecuted or
+non-applicable stages are `null`, not zero. A failed stage records its elapsed
+duration before propagating the exception; failures do not produce a JSON export.
+
+| Stage | Boundary and inclusion relationships |
+|---|---|
+| `protein_resolution` | Entire UniProt resolution in graph/hybrid; includes `structured_requests`, `structured_parsing`, validation, and response JSON decoding |
+| `structured_requests` | Sum of explicit UniProt HTTP attempts, including HTTP response receipt but excluding annotation parsing |
+| `structured_parsing` | Extraction of identity/annotations from the decoded UniProt entry |
+| `document_retrieval` | Entire Europe PMC acquisition; includes search/full-text requests, preparation, response decoding, and existing retry sleeps |
+| `document_search_requests` | Sum of search HTTP attempts, including fallback searches and transport retries; excludes retry sleeps |
+| `document_full_text_requests` | Sum of explicit full-text HTTP attempts; null when none are attempted |
+| `document_preparation` | Accumulated abstract/XML text parsing and document construction; excludes HTTP calls and search JSON decoding |
+| `chunking` | Passage construction using the existing splitter |
+| `embedding_model_loading` | Lazy Sentence Transformers import and encoder construction, including any internal downloads |
+| `passage_embeddings` | Existing passage encode call, without batching/policy changes |
+| `query_embedding` | Existing query encode call |
+| `semantic_selection` | Existing dot product, sorting, and top-k selection |
+| `context_selection` | Existing graph/hybrid budget selection, including its trial prompt constructions |
+| `context_and_prompt_building` | Final evidence rendering and mode prompt construction; direct builds only a prompt |
+| `generation_call` | Entire instrumented generation call: pre-generation memory snapshot, language prefix, HTTP call, status/JSON processing, metric normalization |
+
+`metrics.preflight_duration_seconds` measures the preliminary Ollama tags HTTP
+request/status check, outside pipeline time. Per-request durations describe calls
+to Requests; they exclude our start/end log formatting and higher-level parsing.
+They are already included in their application stages. Automatic HTTP redirects,
+if any, remain internal to a single Requests call, not separate trace entries.
+
+**Do not add parents to children, request durations to stages, or Ollama durations
+to `generation_call`.** Ollama times are server-reported nanoseconds converted to
+seconds, not application timers. `total_duration_seconds` includes internal work;
+the load/prompt/output sub-durations are not additional pipeline time. Their sum
+need not equal the server total. Client-side time includes overhead not covered by
+server metrics. No residual-time subtraction is presented as measured retrieval.
+
+The application stage totals do not partition pipeline time exactly: logging,
+memory sampling, imports, and orchestration add overhead. Stage-finish memory
+sampling is outside that stage's timer, but can be included in its parent timer.
+
+### Retrieval and size statistics
+
+`retrieval.statistics.documentary` records `documents_retrieved`,
+`documents_skipped_no_text`, `abstract_documents`, `full_text_documents`,
+`document_characters`, `passages_created`, `passages_vectorized`, and
+`passages_semantically_selected`. Vectorized means the number of passages in the
+completed passage encode call, not query vectors or internally truncated token counts.
+This can exceed the number ultimately included in hybrid context. No deduplication
+is performed: counts refer to the records processed by the existing algorithm.
+
+`retrieval.statistics.structured` records `annotations_retrieved` and
+`annotations_by_category`, before context-budget selection. A non-applicable source
+section is `null`. A completed acquisition with zero documents/annotations has
+zero counts. Vectorization/semantic selection counts are zero when empty passages
+cause these operations to be skipped; their duration fields are still `null`.
+
+Final item counts are obtained from the selected evidence arrays; context-budget
+omissions remain in `retrieval.omissions`. Search result counts are associated
+with the corresponding request trace, not repeated in a separate list.
+
+`metrics.context_characters` and `metrics.prompt_characters` are lengths of the
+exact retained context and HTTP prompt, not estimates or token counts. They are
+`null` without generation; direct context size is also `null`. The existing
+`hybrid_prompt_characters` remains for compatibility: on a completed hybrid run it
+matches `prompt_characters`, but it can exist even if no evidence fits and generation
+is skipped. No additional copies of prompt/context text are introduced.
+
+### Memory boundaries
+
+`psutil.virtual_memory()` supplies system total/available bytes,
+`psutil.swap_memory()` supplies total/used swap bytes, and
+`psutil.Process().memory_info().rss` supplies the current Python process's RSS.
+Probes run independently so failure of one leaves other measurements usable.
+Known OS/psutil failures produce warnings and null values, not invented zeros.
+
+Samples are taken at pipeline start/end, after major stages, while the loaded
+encoder is still alive, after each encode call, and immediately before generation.
+The memory block contains `scope`, `samples`, `python_rss_max_observed_bytes`,
+`system_available_min_observed_bytes`, and `swap_used_max_observed_bytes`.
+Each sample has `point`, `elapsed_seconds` relative to pipeline start, and
+`system_total_bytes`, `system_available_bytes`, `swap_total_bytes`, `swap_used_bytes`,
+`python_rss_bytes`. Extrema ignore null measurements; all unavailable means null.
+
+RSS includes Python and resident native allocations visible for that process, not
+a Python-heap-only measurement. It is not exclusive memory attribution. System
+statistics describe the entire host; do not add them to process RSS. Ollama,
+child processes, and GPU memory are not profiled. There is no polling thread,
+transient-peak guarantee, OOM prevention, or resource optimization.
+
+### Technical logs and HTTP traces
+
+Each valid CLI invocation gets a UUID4 before Ollama preflight. Only `bionoesis.*`
+loggers are configured. Console logs use stderr; optional UTF-8 logs use exclusive
+creation before network access. Both use the same threshold (INFO by default).
+Results/inspection/metrics remain on stdout at every threshold. Existing files,
+including symlinks, are refused; parent directories are not created. Existing
+host handlers are not removed, and application-owned handlers are closed and
+removed at the end of every invocation. The host logger level/propagation are restored.
+
+Example DEBUG-enabled log excerpt (illustrative):
+
+```text
+2026-11-28T10:00:00.000Z INFO bionoesis.main experiment_id=79dfb1c0-d3f3-44a8-98cd-06e959f78e4c event=run_started mode=hybrid
+2026-11-28T10:00:00.031Z INFO bionoesis.uniprot experiment_id=79dfb1c0-d3f3-44a8-98cd-06e959f78e4c event=request_started request_id=r2 source=UniProt operation=protein_search attempt=1
+2026-11-28T10:00:00.031Z DEBUG bionoesis.uniprot experiment_id=79dfb1c0-d3f3-44a8-98cd-06e959f78e4c event=request_parameters request_id=r2 endpoint=https://rest.uniprot.org/uniprotkb/search parameters={'query': 'gene_exact:ANXA2 AND organism_id:9606 AND reviewed:true', 'format': 'json', 'size': 2}
+2026-11-28T10:00:00.231Z INFO bionoesis.uniprot experiment_id=79dfb1c0-d3f3-44a8-98cd-06e959f78e4c event=request_finished request_id=r2 status_code=200 error_type=None duration_seconds=0.200000
+```
+
+INFO covers lifecycle, stages, HTTP outcomes, and memory. WARNING covers transient
+retries, full-text fallback, single-source hybrid generation, unavailable memory,
+and token-limit completion. ERROR covers technical failures. DEBUG adds functional
+request parameters and safe error code locations. Query text is not emitted at INFO.
+
+`external_requests` records explicit BioNoesis HTTP calls to UniProt, Europe PMC,
+and local Ollama (tags/generation). Each actual transport attempt is recorded,
+including retries and functional fallback searches, with a start event before
+calling Requests. Records contain `request_id`, `source`, `operation`, `method`,
+`endpoint`, `parameters`, `attempt`, `started_at`, `duration_seconds`, `status_code`,
+`error_type`, and `result_count`. Transport failure has a null HTTP status;
+HTTP failures retain their numeric status. `error_type` describes a transport/call
+exception, not HTTP status errors raised after receipt or later parsing errors.
+`result_count` is the number of decoded records returned by a search, not the remote
+database's total hit count; it is null for non-search requests or unavailable parsing.
+
+Authentication/query components are removed from endpoint URLs, and parameter
+keys are allowlisted per source. Actual functional queries (after existing quote
+normalization) are retained in JSON at every log level, and in DEBUG logs. No raw
+headers, cookies, authentication fields, request/response bodies, embeddings, or
+arbitrary exception text are logged. Ollama traces do not duplicate the prompt
+already retained by export. Functional inputs themselves are not a safe place for
+secrets: questions are intentionally retained. Internal Hugging Face/encoder
+downloads and third-party diagnostics are outside this explicit tracing boundary.
+
+Each handler flushes on emission. A log-write failure stops the run with status 1;
+error reporting falls back directly to stderr without trying to recover the file.
+An already propagating pipeline exception is not replaced by a final-log failure.
+No log file is removed on error. Ctrl+C logs interruption when its threshold permits,
+closes handlers, and exits 130, without exporting a partial experiment. SIGKILL,
+OOM termination, or power loss may prevent a final event and leave an incomplete
+last line. Flush is not fsync/durable storage. There is no rotation or background queue.
 
 ## Design choices and technical trade-offs
 
@@ -217,17 +374,18 @@ Automatic entity and intent detection, graph enrichment, advanced retrieval,
 and systematic experimental evaluation remain outside the
 scope of this initial prototype.
 
-## Experiment export (schema 1.0)
+## Experiment export (schema 1.1)
 
 `--show-context` and `--export PATH` consume the same retained execution data.
-Without either option, no export representation is built and normal output is
-unchanged. Export happens after normal answer/metrics display, or before the
+Without either option, no export representation is built; instrumentation and
+functional metrics still run. Export happens after normal answer/metrics display, or before the
 normal return for a no-evidence outcome. Technical pipeline failures do not export.
 The pipeline duration still excludes final display and export.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | `"1.0"`; independent of the application version |
+| `schema_version` | `"1.1"`; independent of the application version |
+| `experiment_id` | UUID4 shared with application logs and console summary |
 | `timestamp` | Pipeline start, ISO 8601 UTC with timezone |
 | `status` | `completed` or `no_evidence` |
 | `question`, `mode` | Original question and selected mode |
@@ -237,15 +395,21 @@ The pipeline duration still excludes final display and export.
 | `retrieval.structured` | Selected category/value/field/evidence and `reference_id` |
 | `retrieval.documentary` | Selected text, exact similarity `score`, and `reference_id` |
 | `retrieval.omissions` | Structured/documentary context-budget omissions; `null` where not available/applicable |
+| `retrieval.statistics` | Pre-budget documentary/structured counts, or null per non-applicable source; see above |
 | `context` | Exact rendered external evidence used for generation; `null` in direct mode or without generation |
 | `prompt` | Exact Ollama request prompt, including language prefix; `null` without generation |
 | `answer` | Generated response or `null` |
 | `references` | Per-citation source metadata, keyed by `id`; UniProt includes URL/field, Europe PMC includes identifier/title/authors/year/URL/content type/DOI |
-| `metrics` | Pipeline seconds, generation metrics or `null`, hybrid prompt characters or `null` |
+| `metrics` | `pipeline_duration_seconds`, `preflight_duration_seconds`, `stage_durations_seconds`, `generation`, `memory`, `context_characters`, `prompt_characters`, `hybrid_prompt_characters` |
+| `external_requests` | Explicit transport attempts in execution order, including local Ollama preflight/generation |
 
-Generation metrics contain `total_duration_seconds`, `eval_count`,
-`eval_duration_seconds`, `tokens_per_second` (null for nonpositive evaluation
-duration), and `done_reason`. These reuse existing values, not new instrumentation.
+Generation metrics contain `total_duration_seconds`, `load_duration_seconds`,
+`prompt_eval_duration_seconds`, `prompt_eval_count`, `eval_count`,
+`eval_duration_seconds`, `tokens_per_second`, and `done_reason`. Durations are seconds;
+counts are tokens reported by Ollama, including any server-side prompt processing.
+Missing metrics are null. Speed is output count / output duration, null if either
+is absent or duration is nonpositive. Missing metric fields do not invalidate an
+otherwise valid answer; required model/answer fields and valid JSON remain required.
 Hybrid prompt characters retain their existing meaning even when generation is
 skipped. References identify supplied evidence, not verified citations in the answer.
 
@@ -254,6 +418,11 @@ order. Multiple passages from one publication keep distinct citation IDs. There
 are no fabricated structured scores, full-document dumps, discarded annotations,
 or inferred biological metadata. Empty source strings remain empty. Consumers
 should tolerate new fields in future schema revisions.
+
+Schema 1.1 is additive to 1.0: the existing configuration, selected evidence,
+omission semantics, prompt/context retention, references, and outcome rules remain.
+It does not introduce failed/interrupted exports, software/model revision manifests,
+database snapshots, or deterministic generation.
 
 The writer serializes and UTF-8 encodes the complete payload before opening the
 destination. Nonfinite JSON numbers are rejected. Exclusive file creation prevents

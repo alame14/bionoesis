@@ -1,11 +1,14 @@
 """Structured knowledge context construction and local generation."""
 
 import json
-import sys
+import logging
 from dataclasses import replace
 
 from llm import DEFAULT_MODEL, generate_answer
 from uniprot import CATEGORIES, Protein, retrieve_protein
+from instrumentation import RunMetrics
+
+logger = logging.getLogger("bionoesis.graph")
 
 MAX_CONTEXT_CHARACTERS = 6000
 
@@ -62,20 +65,22 @@ def select_context(question: str, protein: Protein) -> Protein:
 
 def answer_graph(question: str, protein: str, model: str = DEFAULT_MODEL,
                  language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
-                 uniprot_timeout: float = 60):
+                  uniprot_timeout: float = 60, metrics: RunMetrics | None = None):
     """Resolve a human protein before generating from its structured annotations."""
-    print(f"[INFO] Resolving human protein {protein} through UniProt...",
-          file=sys.stderr, flush=True)
-    resolved = retrieve_protein(protein, timeout=uniprot_timeout)
-    print(f"[INFO] Resolved {resolved.accession}: {len(resolved.knowledge)} annotations.",
-          file=sys.stderr, flush=True)
-    resolved = select_context(question, resolved)
+    metrics = metrics or RunMetrics()
+    logger.info("Resolving human protein through UniProt...")
+    with metrics.stage("protein_resolution", sample_memory=True):
+        resolved = retrieve_protein(protein, timeout=uniprot_timeout, metrics=metrics)
+    logger.info("Resolved protein: %s annotations.", len(resolved.knowledge))
+    with metrics.stage("context_selection", sample_memory=True):
+        resolved = select_context(question, resolved)
     if resolved.omitted_count:
-        print(f"[INFO] Context size limit: {resolved.omitted_count} annotations omitted.",
-              file=sys.stderr, flush=True)
+        logger.info("Context size limit: %s annotations omitted.", resolved.omitted_count)
     if not resolved.knowledge:
         return None, resolved
-    print(f"[INFO] Generating answer with {model}...", file=sys.stderr, flush=True)
-    context = build_context(resolved)
-    return generate_answer(build_prompt(question, resolved, context), model=model, language=language,
-                           timeout=timeout, max_tokens=max_tokens, context=context), resolved
+    logger.info("Generating answer with %s...", model)
+    with metrics.stage("context_and_prompt_building", sample_memory=True):
+        context = build_context(resolved)
+        prompt = build_prompt(question, resolved, context)
+    return generate_answer(prompt, model=model, language=language,
+                           timeout=timeout, max_tokens=max_tokens, context=context, metrics=metrics), resolved

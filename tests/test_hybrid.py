@@ -2,7 +2,7 @@
 
 import sys
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 import requests
@@ -31,10 +31,10 @@ def passages(count=1, title="Study"):
 
 def test_resolution_precedes_document_search_and_one_generation(monkeypatch):
     events = []
-    def resolve(identifier, timeout):
+    def resolve(identifier, timeout, metrics=None):
         events.append(identifier)
         return protein()
-    def retrieve(question, symbol, *args):
+    def retrieve(question, symbol, *args, metrics=None):
         events.append(symbol)
         return passages()
     monkeypatch.setattr(hybrid, "retrieve_protein", resolve)
@@ -46,7 +46,7 @@ def test_resolution_precedes_document_search_and_one_generation(monkeypatch):
     assert events == ["P07355", "ANXA2"]
     generate.assert_called_once_with(hybrid.build_prompt("Role?", context), model="custom",
                                      language="fr", timeout=90, max_tokens=12,
-                                     context=hybrid.build_context(context))
+                                     context=hybrid.build_context(context), metrics=ANY)
     assert result is generate.return_value
     prompt = generate.call_args.args[0]
     assert "[D1] Study" in prompt and "[G1] FUNCTION" in prompt
@@ -55,14 +55,14 @@ def test_resolution_precedes_document_search_and_one_generation(monkeypatch):
 
 
 @pytest.mark.parametrize("documents,annotations", [(True, False), (False, True), (False, False)])
-def test_empty_sources(monkeypatch, capsys, documents, annotations):
+def test_empty_sources(monkeypatch, caplog, documents, annotations):
     monkeypatch.setattr(hybrid, "retrieve_protein", Mock(return_value=protein(None if annotations else [])))
     monkeypatch.setattr(hybrid, "retrieve_passages", Mock(return_value=passages() if documents else []))
     generate = Mock()
     monkeypatch.setattr(hybrid, "generate_answer", generate)
     hybrid.answer_hybrid("Role?", "ANXA2")
     assert generate.call_count == int(documents or annotations)
-    assert ("single knowledge source" in capsys.readouterr().err) == (documents != annotations)
+    assert ("single knowledge source" in caplog.text) == (documents != annotations)
 
 
 @pytest.mark.parametrize("error", [ValueError("Unknown protein"), requests.Timeout("offline"),
@@ -142,10 +142,10 @@ def test_document_wrapper_reuses_retrieval_and_forwards_options(monkeypatch):
     monkeypatch.setattr(document, "generate_answer", generate)
     result, retained = document.answer_document("Role?", "ANXA2", model="custom", limit=3,
         abstracts_only=True, top_k=2, language="en", timeout=90, max_tokens=12, document_timeout=15)
-    retrieve.assert_called_once_with("Role?", "ANXA2", 3, True, 2, 15)
+    retrieve.assert_called_once_with("Role?", "ANXA2", 3, True, 2, 15, metrics=ANY)
     generate.assert_called_once_with(document.build_prompt("Role?", "ANXA2", selected),
         model="custom", language="en", timeout=90, max_tokens=12,
-        context=document.build_context(selected))
+        context=document.build_context(selected), metrics=ANY)
     assert retained is selected and result is generate.return_value
 
 
@@ -179,12 +179,24 @@ def test_cli_pipeline_duration_for_every_mode(monkeypatch, capsys, mode):
     monkeypatch.setattr(graph, "answer_graph", Mock(return_value=(answer, protein())))
     context = hybrid.select_context("Role?", protein(), [])
     monkeypatch.setattr(hybrid, "answer_hybrid", Mock(return_value=(answer, context)))
-    monkeypatch.setattr(main.time, "perf_counter", Mock(side_effect=[10.0, 12.5]))
+    clock = [10.0]
+    def measured_answer(*args, **kwargs):
+        clock[0] += 2.5
+        return answer
+    monkeypatch.setattr(main, "answer_direct", measured_answer)
+    monkeypatch.setattr(document, "answer_document", lambda *a, **kw: (measured_answer(), []))
+    monkeypatch.setattr(graph, "answer_graph", lambda *a, **kw: (measured_answer(), protein()))
+    monkeypatch.setattr(hybrid, "answer_hybrid", lambda *a, **kw: (measured_answer(), context))
+    original_get = main.requests.get
+    def preflight_get(*args, **kwargs):
+        clock[0] += 4.0
+        return original_get(*args, **kwargs)
+    monkeypatch.setattr(main.requests, "get", preflight_get)
+    monkeypatch.setattr(main.time, "perf_counter", lambda: clock[0])
     main.main()
     output = capsys.readouterr().out
     assert "Pipeline duration: 2.50 s" in output
-    if mode == "hybrid":
-        assert "single knowledge source: UniProt" in output
+    assert "Ollama preflight HTTP check: 4.000000 s (outside pipeline)" in output
 
 
 def test_generation_failure_propagates_without_retry(monkeypatch):
@@ -218,5 +230,5 @@ def test_hybrid_forwards_retrieval_settings(monkeypatch):
     monkeypatch.setattr(hybrid, "generate_answer", Mock())
     hybrid.answer_hybrid("Role?", "P07355", limit=3, top_k=2, abstracts_only=True,
                          document_timeout=15, uniprot_timeout=12)
-    resolve.assert_called_once_with("P07355", timeout=12)
-    retrieve.assert_called_once_with("Role?", "ANXA2", 3, True, 2, 15)
+    resolve.assert_called_once_with("P07355", timeout=12, metrics=ANY)
+    retrieve.assert_called_once_with("Role?", "ANXA2", 3, True, 2, 15, metrics=ANY)

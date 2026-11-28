@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from europe_pmc import Document
+from instrumentation import RunMetrics
 
 EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
 
@@ -55,15 +56,22 @@ def chunk_text(text: str, chunk_size: int = 500) -> list[str]:
     return chunks
 
 
-def semantic_search(question: str, passages: list[Passage], model, top_k: int = 5) -> list[Passage]:
+def semantic_search(question: str, passages: list[Passage], model, top_k: int = 5,
+                    metrics: RunMetrics | None = None) -> list[Passage]:
     """Rank passages by cosine similarity of normalized E5 embeddings."""
     if not passages or top_k <= 0:
         return []
-    embeddings = model.encode(
-        [f"passage: {p.text}" for p in passages],
-        normalize_embeddings=True, convert_to_numpy=True,
-    )
-    query = model.encode(f"query: {question}", normalize_embeddings=True, convert_to_numpy=True)
-    scores = embeddings @ query
-    return [Passage(passages[i].text, passages[i].document, float(scores[i]))
-            for i in np.argsort(scores)[::-1][:top_k]]
+    metrics = metrics or RunMetrics()
+    with metrics.stage("passage_embeddings", sample_memory=True):
+        embeddings = model.encode(
+            [f"passage: {p.text}" for p in passages],
+            normalize_embeddings=True, convert_to_numpy=True,
+        )
+    if metrics.statistics["documentary"] is not None:
+        metrics.statistics["documentary"]["passages_vectorized"] = len(passages)
+    with metrics.stage("query_embedding", sample_memory=True):
+        query = model.encode(f"query: {question}", normalize_embeddings=True, convert_to_numpy=True)
+    with metrics.stage("semantic_selection"):
+        scores = embeddings @ query
+        return [Passage(passages[i].text, passages[i].document, float(scores[i]))
+                for i in np.argsort(scores)[::-1][:top_k]]

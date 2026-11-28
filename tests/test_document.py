@@ -83,7 +83,8 @@ def test_empty_search_retries_protein_only(monkeypatch):
     assert get.call_args.kwargs["timeout"] == 60
 
 
-def test_document_timeout_retries_once_and_logs_timing(monkeypatch, capsys):
+def test_document_timeout_retries_once_and_logs_timing(monkeypatch, caplog):
+    caplog.set_level("INFO", logger="bionoesis")
     get = Mock(side_effect=[europe_pmc.requests.Timeout(), Mock()])
     sleep = Mock()
     monkeypatch.setattr(europe_pmc.requests, "get", get)
@@ -92,7 +93,7 @@ def test_document_timeout_retries_once_and_logs_timing(monkeypatch, capsys):
     assert get.call_count == 2
     sleep.assert_called_once_with(2)
     assert get.call_args.kwargs["timeout"] == 90
-    logs = capsys.readouterr().err
+    logs = caplog.text
     assert "Retrying" in logs
     assert "response received in" in logs
 

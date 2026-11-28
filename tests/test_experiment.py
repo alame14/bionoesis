@@ -59,8 +59,9 @@ def test_partial_write_is_removed(tmp_path, monkeypatch):
     assert not path.exists()
 
 
-def test_permission_error_has_explicit_cli_status(monkeypatch, capsys):
+def test_permission_error_has_explicit_cli_status(monkeypatch, caplog):
     monkeypatch.setattr(experiment.os, "open", Mock(side_effect=PermissionError("denied")))
     with pytest.raises(SystemExit, match="1"):
         main.write_export("experiment.json", {})
-    assert "Cannot export experiment to 'experiment.json'" in capsys.readouterr().err
+    assert "Cannot export experiment" in caplog.text
+    assert "PermissionError" in caplog.text

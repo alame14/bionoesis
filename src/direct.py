@@ -1,6 +1,7 @@
 """Prompt construction and execution for BioNoesis direct mode."""
 
 from llm import DEFAULT_MODEL, GenerationResult, generate_answer
+from instrumentation import RunMetrics
 
 
 def build_prompt(question: str, protein: str) -> str:
@@ -19,9 +20,13 @@ def answer_direct(
     question: str, protein: str, model: str = DEFAULT_MODEL, language: str = "auto",
     timeout: float = 300,
     max_tokens: int = 1024,
+    metrics: RunMetrics | None = None,
 ) -> GenerationResult:
     """Answer a question in direct mode, without retrieval."""
+    metrics = metrics or RunMetrics()
+    with metrics.stage("context_and_prompt_building"):
+        prompt = build_prompt(question, protein)
     return generate_answer(
-        build_prompt(question, protein), model=model, language=language, timeout=timeout,
-        max_tokens=max_tokens,
+        prompt, model=model, language=language, timeout=timeout,
+        max_tokens=max_tokens, metrics=metrics,
     )

@@ -1,12 +1,15 @@
 """Human protein resolution and traceable annotations from UniProt REST."""
 
 from dataclasses import dataclass, field as dataclass_field
+import logging
 import re
 
 import requests
+from instrumentation import RunMetrics
 
 BASE_URL = "https://rest.uniprot.org/uniprotkb"
 CATEGORIES = ("FUNCTION", "SUBCELLULAR LOCATION", "PATHWAY", "DISEASE", "GO", "Reactome")
+logger = logging.getLogger("bionoesis.uniprot")
 
 
 @dataclass
@@ -39,6 +42,7 @@ class Protein:
 def parse_entry(entry: dict) -> Protein:
     """Extract selected annotations without inferring missing relationships."""
     if entry.get("organism", {}).get("taxonId") != 9606:
+        logger.error("The UniProt entry is not a human protein (taxon 9606).")
         raise ValueError("The UniProt entry is not a human protein (taxon 9606).")
     knowledge = []
 
@@ -86,35 +90,60 @@ def parse_entry(entry: dict) -> Protein:
         entry.get("entryType") == "UniProtKB reviewed (Swiss-Prot)", knowledge)
 
 
-def retrieve_protein(identifier: str, timeout: float = 60) -> Protein:
+def retrieve_protein(identifier: str, timeout: float = 60, metrics: RunMetrics | None = None) -> Protein:
     """Resolve an accession or exact gene symbol; never choose an ambiguous hit."""
     if timeout <= 0:
         raise ValueError("UniProt timeout must be positive")
+    metrics = metrics or RunMetrics()
+
+    def fetch(url, params=None):
+        with metrics.stage("structured_requests"):
+            return metrics.request("UniProt", "protein_search" if params else "protein_entry", "GET", url,
+                                   lambda: requests.get(url, params=params, timeout=timeout)
+                                   if params is not None else requests.get(url, timeout=timeout),
+                                   parameters=params)
+
+    def parse(data):
+        with metrics.stage("structured_parsing"):
+            protein = parse_entry(data)
+        metrics.statistics["structured"] = {
+            "annotations_retrieved": len(protein.knowledge),
+            "annotations_by_category": {category: sum(item.category == category for item in protein.knowledge)
+                                        for category in CATEGORIES},
+        }
+        return protein
+
     identifier = identifier.strip().upper()
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]*", identifier):
+        logger.error("Provide an exact gene symbol or UniProt accession.")
         raise ValueError("Provide an exact gene symbol or UniProt accession.")
     accession = re.fullmatch(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})", identifier)
     if accession:
-        response = requests.get(f"{BASE_URL}/{identifier}.json", timeout=timeout)
+        response = fetch(f"{BASE_URL}/{identifier}.json")
         if response.status_code == 404:
+            logger.error("No UniProt entry found for the supplied accession.")
             raise ValueError(f"No UniProt entry found for {identifier}.")
         response.raise_for_status()
-        return parse_entry(response.json())
+        return parse(response.json())
     query = f"gene_exact:{identifier} AND organism_id:9606"
-    response = requests.get(f"{BASE_URL}/search", params={
+    response = fetch(f"{BASE_URL}/search", params={
         "query": query + " AND reviewed:true", "format": "json", "size": 2,
-    }, timeout=timeout)
+    })
     response.raise_for_status()
     entries = response.json().get("results", [])
+    metrics.external_requests[-1]["result_count"] = len(entries)
     if not entries:
-        response = requests.get(f"{BASE_URL}/search", params={
+        response = fetch(f"{BASE_URL}/search", params={
             "query": query, "format": "json", "size": 2,
-        }, timeout=timeout)
+        })
         response.raise_for_status()
         entries = response.json().get("results", [])
+        metrics.external_requests[-1]["result_count"] = len(entries)
     if not entries:
+        logger.error("No human UniProt protein found for the supplied identifier.")
         raise ValueError(f"No human UniProt protein found for {identifier}.")
     if len(entries) > 1:
+        logger.error("Ambiguous protein; provide an explicit UniProt accession.")
         candidates = ", ".join(entry["primaryAccession"] for entry in entries)
         raise ValueError(f"Ambiguous protein {identifier}; candidates include {candidates}. Provide an accession.")
-    return parse_entry(entries[0])
+    return parse(entries[0])

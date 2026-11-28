@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 
 
-def build_experiment(args, result, passages, protein, hybrid, duration, timestamp):
+def build_experiment(args, result, passages, protein, hybrid, duration, timestamp,
+                     metrics=None, experiment_id=None):
     """Serialize only selected evidence and values retained during execution."""
     references = []
     documentary = []
@@ -36,8 +37,10 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
     generation_metrics = None if result is None else {
         "total_duration_seconds": result.total_duration,
         "eval_count": result.eval_count, "eval_duration_seconds": result.eval_duration,
-        "tokens_per_second": (result.eval_count / result.eval_duration
-                              if result.eval_duration > 0 else None),
+        "tokens_per_second": result.tokens_per_second,
+        "load_duration_seconds": result.load_duration,
+        "prompt_eval_count": result.prompt_eval_count,
+        "prompt_eval_duration_seconds": result.prompt_eval_duration,
         "done_reason": result.done_reason,
     }
     from llm import OLLAMA_URL
@@ -59,7 +62,7 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
         configuration["prompt_budget_characters"] = MAX_CONTEXT_CHARACTERS
         configuration["budget_includes_language_instruction"] = args.mode == "hybrid"
     return {
-        "schema_version": "1.0", "timestamp": timestamp,
+        "schema_version": "1.1", "timestamp": timestamp, "experiment_id": experiment_id,
         "status": "completed" if result is not None else "no_evidence",
         "question": args.question, "mode": args.mode,
         "protein": {"input": args.protein, "resolved": None if protein is None else {
@@ -70,6 +73,7 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
                                   "reported": result.model if result is not None else None},
                    "embeddings": embeddings},
         "retrieval": {"structured": structured, "documentary": documentary,
+                      "statistics": metrics.statistics if metrics is not None else None,
                       "omissions": {"structured": protein.omitted_count if protein else None,
                                     "documentary": hybrid.omitted_passages if hybrid else None}},
         "context": result.context if result is not None else None,
@@ -77,7 +81,13 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
         "answer": result.answer if result is not None else None,
         "references": references,
         "metrics": {"pipeline_duration_seconds": duration, "generation": generation_metrics,
-                    "hybrid_prompt_characters": hybrid.prompt_characters if hybrid else None},
+                    "preflight_duration_seconds": metrics.preflight_duration if metrics is not None else None,
+                    "stage_durations_seconds": metrics.stage_durations if metrics is not None else None,
+                    "memory": metrics.memory_summary() if metrics is not None else None,
+                    "context_characters": (len(result.context) if result is not None and result.context is not None else None),
+                    "prompt_characters": len(result.prompt) if result is not None and result.prompt is not None else None,
+                     "hybrid_prompt_characters": hybrid.prompt_characters if hybrid else None},
+        "external_requests": metrics.external_requests if metrics is not None else [],
     }
 
 

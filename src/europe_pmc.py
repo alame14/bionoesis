@@ -1,13 +1,15 @@
 """Retrieve scientific abstracts and available full texts from Europe PMC."""
 
 from dataclasses import dataclass
-import sys
+import logging
 import time
 from xml.etree import ElementTree
 
 import requests
+from instrumentation import RunMetrics
 
 BASE_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest"
+logger = logging.getLogger("bionoesis.europe_pmc")
 
 
 @dataclass
@@ -24,97 +26,114 @@ class Document:
     doi: str = ""
 
 
-def log(message: str) -> None:
-    """Report technical progress immediately."""
-    print(f"[INFO] {message}", file=sys.stderr, flush=True)
-
-
-def request_document(url: str, timeout: float, params=None):
+def request_document(url: str, timeout: float, params=None, metrics: RunMetrics | None = None):
     """Fetch a resource with one retry for transient transport failures."""
+    metrics = metrics or RunMetrics()
+    operation = "document_search" if params is not None else "full_text"
+    stage = "document_search_requests" if params is not None else "document_full_text_requests"
     for attempt in range(2):
-        start = time.perf_counter()
         try:
-            response = requests.get(url, params=params, timeout=timeout)
+            with metrics.stage(stage):
+                response = metrics.request("Europe PMC", operation, "GET", url,
+                                           lambda: requests.get(url, params=params, timeout=timeout),
+                                           parameters=params, attempt=attempt + 1)
         except (requests.Timeout, requests.ConnectionError) as error:
-            elapsed = time.perf_counter() - start
-            log(f"Europe PMC request failed after {elapsed:.2f} s (attempt {attempt + 1}/2).")
+            logger.warning("Europe PMC transport failure (attempt %s/2, type=%s).", attempt + 1, type(error).__name__)
             if attempt == 0:
-                log("Retrying Europe PMC request in 2 seconds...")
+                logger.warning("Retrying Europe PMC request in 2 seconds...")
                 time.sleep(2)
                 continue
             raise requests.RequestException(
                 f"Europe PMC document request failed after 2 attempts "
-                f"(document timeout: {timeout:g} seconds): {error}"
-            ) from error
-        log(f"Europe PMC response received in {time.perf_counter() - start:.2f} s.")
+                f"(document timeout: {timeout:g} seconds)"
+            ) from None
+        logger.info("Europe PMC response received in %.2f s.", metrics.external_requests[-1]["duration_seconds"])
         return response
 
 
 def retrieve_documents(
     protein: str, question: str, limit: int = 10, abstracts_only: bool = False,
     document_timeout: float = 60,
+    metrics: RunMetrics | None = None,
 ) -> list[Document]:
     """Search Europe PMC, preferring available full text unless disabled."""
     if limit <= 0:
         raise ValueError("Document limit must be positive")
     if document_timeout <= 0:
         raise ValueError("Document timeout must be positive")
+    metrics = metrics or RunMetrics()
+    stats = {"documents_retrieved": 0, "documents_skipped_no_text": 0,
+             "abstract_documents": 0, "full_text_documents": 0, "document_characters": 0,
+             "passages_created": None, "passages_vectorized": None,
+             "passages_semantically_selected": None}
+    metrics.statistics["documentary"] = stats
     # Keep the protein mandatory; English scientific terms can be supplied
     # in the question without requiring translation or intent detection.
     escaped_protein = protein.replace('"', " ")
     escaped_question = question.replace('"', " ")
     query = f'"{escaped_protein}" AND ({escaped_question})'
-    log(f"Searching Europe PMC: {query} (limit: {limit})")
+    logger.info("Searching Europe PMC (limit: %s).", limit)
     response = request_document(
         f"{BASE_URL}/search",
         params={"query": query, "format": "json", "resultType": "core", "pageSize": limit},
         timeout=document_timeout,
+        metrics=metrics,
     )
     response.raise_for_status()
     records = response.json().get("resultList", {}).get("result", [])
+    metrics.external_requests[-1]["result_count"] = len(records)
     if not records:
-        log("No results for protein and question; retrying with protein only (semantic ranking follows).")
+        logger.info("No results for protein and question; retrying with protein only (semantic ranking follows).")
         response = request_document(
             f"{BASE_URL}/search",
             params={"query": f'"{escaped_protein}"', "format": "json", "resultType": "core", "pageSize": limit},
             timeout=document_timeout,
+            metrics=metrics,
         )
         response.raise_for_status()
         records = response.json().get("resultList", {}).get("result", [])
-    log(f"Europe PMC returned {len(records)} records.")
+        metrics.external_requests[-1]["result_count"] = len(records)
+    logger.info("Europe PMC returned %s records.", len(records))
     documents = []
     for record in records:
-        identifier = record.get("id", "")
-        source = record.get("source", "MED")
-        abstract = record.get("abstractText", "")
-        if abstract:
-            abstract = " ".join(ElementTree.fromstring(f"<root>{abstract}</root>").itertext())
-        text, content_type = abstract, "abstract"
-        pmcid = record.get("pmcid")
+        with metrics.stage("document_preparation"):
+            identifier = record.get("id", "")
+            source = record.get("source", "MED")
+            abstract = record.get("abstractText", "")
+            if abstract:
+                abstract = " ".join(ElementTree.fromstring(f"<root>{abstract}</root>").itertext())
+            text, content_type = abstract, "abstract"
+            pmcid = record.get("pmcid")
         if not abstracts_only and pmcid:
-            log(f"Fetching full text for {pmcid}...")
+            logger.info("Fetching full text.")
             full_response = request_document(
-                f"{BASE_URL}/{pmcid}/fullTextXML", timeout=document_timeout
+                f"{BASE_URL}/{pmcid}/fullTextXML", timeout=document_timeout, metrics=metrics
             )
             if full_response.status_code in (403, 404):
-                log(f"Full text unavailable for {pmcid}; using abstract if available.")
+                logger.warning("Full text unavailable; using abstract if available.")
             else:
                 full_response.raise_for_status()
-                root = ElementTree.fromstring(full_response.content)
-                body = root.find(".//body")
-                if body is not None:
-                    text = " ".join(" ".join(body.itertext()).split())
-                    content_type = "full text"
+                with metrics.stage("document_preparation"):
+                    root = ElementTree.fromstring(full_response.content)
+                    body = root.find(".//body")
+                    if body is not None:
+                        text = " ".join(" ".join(body.itertext()).split())
+                        content_type = "full text"
         if not text.strip():
-            log(f"Skipping {source}:{identifier}: no accessible text.")
+            stats["documents_skipped_no_text"] += 1
+            logger.info("Skipping a record without accessible text.")
             continue
-        document = Document(
-            identifier=f"{source}:{identifier}", title=record.get("title", "Untitled"),
-            authors=record.get("authorString", ""), year=record.get("pubYear", ""),
-            url=f"https://europepmc.org/article/{source}/{identifier}",
-            text=text, content_type=content_type, doi=record.get("doi", ""),
-        )
-        documents.append(document)
-        log(f"Retrieved {document.identifier}: {content_type}, {len(text)} characters.")
-    log(f"Retrieved {len(documents)} documents, {sum(len(d.text) for d in documents)} characters total.")
+        with metrics.stage("document_preparation"):
+            document = Document(
+                identifier=f"{source}:{identifier}", title=record.get("title", "Untitled"),
+                authors=record.get("authorString", ""), year=record.get("pubYear", ""),
+                url=f"https://europepmc.org/article/{source}/{identifier}",
+                text=text, content_type=content_type, doi=record.get("doi", ""),
+            )
+            documents.append(document)
+            stats["documents_retrieved"] += 1
+            stats["document_characters"] += len(text)
+            stats["full_text_documents" if content_type == "full text" else "abstract_documents"] += 1
+        logger.info("Retrieved document: %s, %s characters.", content_type, len(text))
+    logger.info("Retrieved %s documents, %s characters total.", len(documents), stats["document_characters"])
     return documents

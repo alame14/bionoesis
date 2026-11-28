@@ -16,8 +16,9 @@ The project aims to investigate how different retrieval strategies influence ans
 | `hybrid` | Selected Europe PMC passages and UniProt annotations in one prompt |
 
 All modes use one local Ollama generation when an answer is generated. Retrieval
-modes display source references separately from the answer. Pipeline duration,
-Ollama duration, generated token count, and generation speed are reported.
+modes display source references separately from the answer. Application stage
+durations, detailed Ollama timings/tokens, retrieval statistics, context/prompt
+sizes, and sampled Python/system memory are reported.
 
 Despite its name, `graph` does not build or traverse a knowledge graph. There is
 no local RDF database or SPARQL service. GO and Reactome identifiers are
@@ -151,6 +152,8 @@ results. See [Exploratory experiments](docs/EXPERIMENTS.md) for the initial comp
 | `--abstracts-only` | Disabled | Skip full-text retrieval |
 | `--show-context` | Disabled | Inspect selected evidence, provenance, scores, and the exact context used |
 | `--export PATH` | Disabled | Save a completed experiment as JSON; the file must not exist |
+| `--log-level {DEBUG,INFO,WARNING,ERROR}` | `INFO` | Technical logging threshold; independent of metrics, inspection, and export |
+| `--log-file PATH` | Disabled | Also write technical logs to a new UTF-8 file; the file must not exist |
 
 Numeric limits and timeouts must be positive. Source-specific parameters apply
 only to modes using that source. Alternative generation models can be selected,
@@ -173,6 +176,10 @@ BioNoesis provides:
 - Source references for retrieval-based modes.
 - Execution times and generation metrics.
 - Progress information, warnings, and error messages.
+
+Answers, references, context inspection, and metric summaries go to stdout.
+Technical logs go to stderr, and optionally to a file. Raising the log threshold
+does not suppress functional output or disable metric collection.
 
 Hybrid retrieval distinguishes documentary references (`[D1]`) from structured
 knowledge references (`[G1]`).
@@ -208,10 +215,12 @@ labels, references, available similarity scores, and the exact evidence context.
 Structured annotations have no similarity score. Direct mode explicitly reports
 that no external knowledge is used.
 
-JSON schema `1.0` records the UTC start timestamp, question, input/resolved protein,
+JSON schema `1.1` records a UUID4 experiment identifier, the UTC start timestamp, question, input/resolved protein,
 mode, applicable execution configuration, requested/reported generation models,
 embedding model usage, selected evidence, references, exact context, final prompt
-(including the language instruction), answer, and existing metrics. Scores retain
+(including the language instruction), answer, detailed metrics, intermediate retrieval
+statistics, and explicit HTTP attempts. Existing schema `1.0` fields retain their
+meaning; new fields are additive. Scores retain
 their original precision. Labels match the prompt: `1`, `2`, etc. for document or
 graph, and `D1`/`G1`, etc. for hybrid. References are retained per selected item,
 even when several passages come from the same publication. Full documents and
@@ -230,7 +239,48 @@ The conventional `experiments/` directory is ignored by Git. Arbitrary export
 paths are **not** automatically ignored: use this directory or a location outside
 the repository. Exports contain questions, answers, and retrieved evidence; treat
 them as potentially sensitive and respect publication reuse terms. See the
-[architecture guide](docs/ARCHITECTURE.md#experiment-export-schema-10) for the format.
+[architecture guide](docs/ARCHITECTURE.md#experiment-export-schema-11) for the format.
+
+### Instrumentation and technical logs
+
+```bash
+python src/main.py --mode hybrid --abstracts-only --language en --protein ANXA2 \
+  --question "What is the role of ANXA2 in fibrinolysis?" \
+  --log-level DEBUG --log-file experiments/anxa2-hybrid-02.log \
+  --export experiments/anxa2-hybrid-02.json
+```
+
+The parent directory must already exist. Log files are created exclusively before
+network access: an existing file, missing parent, or denied access stops the run
+with exit status 1. Logs and exports cannot use the same path. Logs, inspection,
+and export work independently. The experiment ID appears in normal output, every
+application log line, and JSON, regardless of artifact filenames.
+
+INFO logs report stages, HTTP outcomes, and memory snapshots, not search queries.
+DEBUG logs also contain the functional search parameters sent to UniProt/Europe
+PMC. Those parameters are retained in JSON at every log level. Do not submit
+confidential questions or include credentials in functional inputs. Application
+logs exclude authentication fields, HTTP bodies, and arbitrary exception messages;
+DEBUG error diagnostics list code locations without locals or exception text.
+Third-party library output is not managed by this application logger.
+
+Application durations are inclusive: **do not sum nested stages**. Pipeline time
+still excludes the preliminary Ollama check, final display, and export. Ollama's
+internal durations are distinct from the client-side generation call.
+
+Memory is sampled with `psutil` at stage boundaries, not continuously. RSS refers
+only to the current Python process; system memory/swap include other applications.
+The observed maximum is **not a transient peak**, and Ollama processes, subprocesses,
+and GPU memory are not profiled. See the [measurement boundaries](docs/ARCHITECTURE.md#instrumentation-and-logging).
+
+Each log event is flushed. Previous events can survive an interrupted run, but
+SIGKILL/OOM termination cannot guarantee a final event or a complete last line.
+There is no fsync, rotation, or partial-experiment export. Ctrl+C exits with status
+130; ordinary failures and log-write failures exit nonzero. Existing logs are never
+removed as error cleanup. JSON export remains limited to completed/no-evidence runs.
+
+`*.log` and `experiments/` are ignored by Git. Arbitrary log filenames with other
+extensions require separate care, just like custom JSON destinations.
 
 ### Data privacy
 

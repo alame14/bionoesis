@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -29,6 +29,7 @@ def test_direct_forwards_built_prompt_and_selected_model(monkeypatch):
         direct.build_prompt("Question", "ANXA2"), model="custom-model", language="auto",
         timeout=300,
         max_tokens=1024,
+        metrics=ANY,
     )
 
 

@@ -2,7 +2,7 @@
 
 import sys
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 import requests
@@ -122,9 +122,9 @@ def test_graph_forwards_generation_options(monkeypatch):
         timeout=90, max_tokens=50, uniprot_timeout=12)
     assert resolved.accession == protein.accession
     assert result is generate.return_value
-    retrieve.assert_called_once_with("ANXA2", timeout=12)
+    retrieve.assert_called_once_with("ANXA2", timeout=12, metrics=ANY)
     generate.assert_called_once_with(graph.build_prompt("Role?", resolved), model="model",
-        language="fr", timeout=90, max_tokens=50, context=graph.build_context(resolved))
+        language="fr", timeout=90, max_tokens=50, context=graph.build_context(resolved), metrics=ANY)
 
 
 def test_no_annotations_or_resolution_failure_skips_generation(monkeypatch):
@@ -211,4 +211,4 @@ def test_graph_cli_resolution_failure_exits(monkeypatch, capsys):
     monkeypatch.setattr(graph, "answer_graph", Mock(side_effect=ValueError("Ambiguous protein")))
     with pytest.raises(SystemExit, match="1"):
         main.main()
-    assert "Ambiguous protein" in capsys.readouterr().err
+    assert "Execution failed (type=ValueError)" in capsys.readouterr().err

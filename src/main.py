@@ -1,13 +1,22 @@
 """Command-line entry point for BioNoesis retrieval modes."""
 
 import argparse
+import logging
 import sys
 import time
+import traceback
+import uuid
 from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
 
 from direct import answer_direct
 from llm import DEFAULT_MODEL, OLLAMA_URL
-import requests
+from instrumentation import RunMetrics, utc_timestamp
+from logging_config import LoggingFailure, close_logging, configure_logging
+
+logger = logging.getLogger("bionoesis.main")
 
 
 def main() -> None:
@@ -31,6 +40,9 @@ def main() -> None:
     parser.add_argument("--abstracts-only", action="store_true", help="Use abstracts only instead of available full texts")
     parser.add_argument("--show-context", action="store_true", help="Inspect selected evidence and the exact context")
     parser.add_argument("--export", metavar="PATH", help="Export a completed experiment to a new JSON file")
+    parser.add_argument("--log-level", choices=("DEBUG", "INFO", "WARNING", "ERROR"), default="INFO",
+                        help="Technical logging threshold (default: INFO)")
+    parser.add_argument("--log-file", metavar="PATH", help="Also write technical logs to a new UTF-8 file")
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
@@ -43,41 +55,92 @@ def main() -> None:
     if args.limit <= 0 or args.top_k <= 0:
         parser.error("--limit and --top-k must be positive")
 
-    print("[INFO] Checking Ollama availability...", file=sys.stderr, flush=True)
+    experiment_id = str(uuid.uuid4())
+    metrics = RunMetrics()
+    configuration = None
     try:
-        tags_response = requests.get(
-            OLLAMA_URL.rsplit("/", 1)[0] + "/tags", timeout=5
-        )
+        if args.log_file and args.export and Path(args.log_file).resolve() == Path(args.export).resolve():
+            parser.error("--log-file and --export must use different paths")
+        configuration = configure_logging(experiment_id, args.log_level, args.log_file)
+        logger.info("event=run_started mode=%s", args.mode)
+        _run(args, metrics, experiment_id)
+        logger.info("event=run_finished")
+    except KeyboardInterrupt:
+        _report_failure(configuration, experiment_id, "WARNING", "Execution interrupted")
+        raise SystemExit(130) from None
+    except Exception as error:
+        # Never log arbitrary exception strings, chained exceptions, or locals:
+        # Requests and third-party errors may contain credentials and full URLs.
+        message = f"Execution failed (type={type(error).__name__})"
+        if isinstance(error, requests.HTTPError) and isinstance(getattr(error.response, "status_code", None), int):
+            message += f" HTTP status={error.response.status_code}"
+        if configuration is None:
+            message = f"Cannot initialize application logs (type={type(error).__name__})"
+        _report_failure(configuration, experiment_id, "ERROR", message)
+        if configuration is not None and not isinstance(error, LoggingFailure):
+            try:
+                for frame in traceback.extract_tb(error.__traceback__):
+                    logger.debug("event=error_location module=%s function=%s line=%s",
+                                 Path(frame.filename).stem, frame.name, frame.lineno)
+            except LoggingFailure:
+                pass
+        raise SystemExit(1) from None
+    finally:
+        if configuration is not None:
+            pending_error = sys.exc_info()[0] is not None
+            try:
+                close_logging(configuration)
+            except LoggingFailure:
+                _report_failure(None, experiment_id, "ERROR", "Cannot close application logs")
+                if not pending_error:
+                    raise SystemExit(1) from None
+
+
+def _report_failure(configuration, experiment_id, level, message):
+    """Fall back directly to stderr only when the configured handlers fail."""
+    if configuration is not None:
+        try:
+            logger.log(getattr(logging, level), "%s", message)
+            return
+        except LoggingFailure:
+            pass
+    print(f"{utc_timestamp()} {level} bionoesis.main experiment_id={experiment_id} {message}", file=sys.stderr)
+
+
+def _run(args, metrics, experiment_id):
+    """Run preflight and the historical pipeline, then present retained results."""
+    logger.info("Checking Ollama availability...")
+    preflight_start = time.perf_counter()
+    endpoint = OLLAMA_URL.rsplit("/", 1)[0] + "/tags"
+    try:
+        tags_response = metrics.request("Ollama", "model_check", "GET", endpoint,
+                                        lambda: requests.get(endpoint, timeout=5))
         tags_response.raise_for_status()
-    except requests.RequestException as error:
-        print(
-            f"[ERROR] Ollama is unavailable ({error}). Start Ollama and try again.",
-            file=sys.stderr,
-        )
-        raise SystemExit(1) from error
-    print("[INFO] Ollama is available.", file=sys.stderr, flush=True)
+    except requests.RequestException:
+        try:
+            logger.error("Ollama is unavailable. Start Ollama and try again.")
+        except LoggingFailure:
+            pass
+        raise
+    finally:
+        metrics.preflight_duration = time.perf_counter() - preflight_start
+    logger.info("Ollama is available.")
     available_models = {
         model["name"] for model in tags_response.json().get("models", [])
     }
     if args.model not in available_models:
-        print(
-            f"[ERROR] Model '{args.model}' is not available. "
-            f"Install it with: ollama pull {args.model}",
-            file=sys.stderr,
-        )
+        logger.error("Requested model is not available. Install the selected model with ollama pull.")
         raise SystemExit(1)
 
-    print(
-        f"[INFO] Analyzing question for {args.protein}...",
-        file=sys.stderr,
-        flush=True,
-    )
+    logger.info("Starting pipeline.")
     passages = []
     structured = None
     hybrid_context = None
     pipeline_start = time.perf_counter()
     timestamp = datetime.now(timezone.utc).isoformat()
+    metrics.pipeline_start = pipeline_start
     try:
+        metrics.sample_memory("pipeline_start")
         if args.mode == "hybrid":
             from hybrid import answer_hybrid
 
@@ -86,6 +149,7 @@ def main() -> None:
                 limit=args.limit, abstracts_only=args.abstracts_only, top_k=args.top_k,
                 language=args.language, timeout=args.timeout, max_tokens=args.max_tokens,
                 document_timeout=args.document_timeout, uniprot_timeout=args.uniprot_timeout,
+                metrics=metrics,
             )
             passages = hybrid_context.passages
             structured = hybrid_context.protein
@@ -99,6 +163,7 @@ def main() -> None:
                 timeout=args.timeout,
                 max_tokens=args.max_tokens,
                 document_timeout=args.document_timeout,
+                metrics=metrics,
             )
         elif args.mode == "graph":
             from graph import answer_graph
@@ -107,34 +172,55 @@ def main() -> None:
                 args.question, args.protein, model=args.model, language=args.language,
                 timeout=args.timeout, max_tokens=args.max_tokens,
                 uniprot_timeout=args.uniprot_timeout,
+                metrics=metrics,
             )
         else:
             result = answer_direct(
                 args.question, args.protein, model=args.model, language=args.language,
                 timeout=args.timeout,
                 max_tokens=args.max_tokens,
+                metrics=metrics,
             )
-    except (requests.RequestException, ValueError) as error:
-        print(f"[ERROR] Request failed: {error}", file=sys.stderr)
-        print(f"Pipeline duration: {time.perf_counter() - pipeline_start:.2f} s", file=sys.stderr)
-        raise SystemExit(1) from error
-    pipeline_duration = time.perf_counter() - pipeline_start
+    finally:
+        pipeline_duration = time.perf_counter() - pipeline_start
+        # Final logging must not hide an error already propagating from the pipeline.
+        pending_error = sys.exc_info()[0] is not None
+        try:
+            metrics.sample_memory("pipeline_end")
+            logger.info("event=pipeline_finished duration_seconds=%.6f outcome=%s", pipeline_duration,
+                        "error_or_interruption" if pending_error else "returned")
+        except LoggingFailure:
+            if not pending_error:
+                raise
     experiment = None
     if args.show_context or args.export:
         from experiment import build_experiment, show_context
 
         experiment = build_experiment(args, result, passages, structured, hybrid_context,
-                                      pipeline_duration, timestamp)
+                                      pipeline_duration, timestamp, metrics=metrics,
+                                      experiment_id=experiment_id)
         if args.show_context:
             show_context(experiment)
-    print(f"\nPipeline duration: {pipeline_duration:.2f} s")
+    print(f"\nExperiment ID: {experiment_id}")
+    print(f"Pipeline duration: {pipeline_duration:.2f} s")
+    print(f"Ollama preflight HTTP check: {metrics.preflight_duration:.6f} s (outside pipeline)")
+    print("\n--- Application metrics (inclusive durations; do not sum nested stages) ---")
+    for name, duration in metrics.stage_durations.items():
+        print(f"{name}: {duration:.6f} s" if duration is not None else f"{name}: unavailable / not applicable")
+    memory = metrics.memory_summary()
+    for label, key in (("Python RSS maximum observed", "python_rss_max_observed_bytes"),
+                       ("System available memory minimum observed", "system_available_min_observed_bytes"),
+                       ("Swap used maximum observed", "swap_used_max_observed_bytes")):
+        value = memory[key]
+        print(f"{label}: {value} bytes" if value is not None else f"{label}: unavailable")
+    print("Memory scope: current Python process RSS and system snapshots; not transient peaks or Ollama profiling.")
+    print(f"Retrieval statistics: {metrics.statistics}")
+    print(f"Context characters: {len(result.context) if result is not None and result.context is not None else None}")
+    print(f"Prompt characters: {len(result.prompt) if result is not None and result.prompt is not None else None}")
     if hybrid_context is not None:
         print(f"Hybrid prompt characters: {hybrid_context.prompt_characters}")
         print(f"Passages included: {len(passages)} | omitted for context size: {hybrid_context.omitted_passages}")
         print(f"Annotations included: {len(structured.knowledge)} | omitted for context size: {structured.omitted_count}")
-        if bool(passages) != bool(structured.knowledge):
-            source = "Europe PMC" if passages else "UniProt"
-            print(f"[WARNING] Hybrid answer relies on a single knowledge source: {source}.")
     if structured is not None:
         print("\n--- Retrieved structured sources (annotation numbers) ---")
         print(f"{structured.accession} | {structured.name} | {structured.gene}")
@@ -149,18 +235,14 @@ def main() -> None:
             for evidence in item.evidence:
                 print(f"    Evidence: {evidence}")
     if result is None:
-        print("[INFO] No answer generated: no evidence available in the context.", file=sys.stderr)
+        logger.info("No answer generated: no evidence available in the context.")
         if args.export:
             write_export(args.export, experiment)
         return
     print()
     print(result.answer)
     if result.done_reason == "length":
-        print(
-            "[WARNING] Response stopped at the token limit and may be incomplete. "
-            "Increase --max-tokens if needed.",
-            file=sys.stderr, flush=True,
-        )
+        logger.warning("Response stopped at the token limit and may be incomplete. Increase --max-tokens if needed.")
     if passages:
         print("\n--- Retrieved references (passage numbers) ---")
         for i, passage in enumerate(passages, 1):
@@ -173,10 +255,17 @@ def main() -> None:
                 print(f"    DOI: {doc.doi}")
     print("\n--- Generation metrics ---")
     print(f"Model: {result.model}")
-    print(f"Ollama total duration: {result.total_duration:.2f} s")
+    for label, value in (("Ollama total duration", result.total_duration),
+                         ("Ollama load duration", result.load_duration),
+                         ("Ollama prompt evaluation duration", result.prompt_eval_duration),
+                         ("Ollama output evaluation duration", result.eval_duration)):
+        print(f"{label}: {value:.2f} s" if value is not None else f"{label}: unavailable")
+    print(f"Prompt tokens: {result.prompt_eval_count}")
     print(f"Generated tokens: {result.eval_count}")
-    if result.eval_duration > 0:
-        print(f"Generation speed: {result.eval_count / result.eval_duration:.2f} tokens/s")
+    if result.tokens_per_second is not None:
+        print(f"Generation speed: {result.tokens_per_second:.2f} tokens/s")
+    else:
+        print("Generation speed: unavailable")
     if args.export:
         write_export(args.export, experiment)
 
@@ -188,8 +277,8 @@ def write_export(path, experiment):
     try:
         export_experiment(path, experiment)
     except (OSError, ValueError, TypeError, UnicodeError) as error:
-        print(f"[ERROR] Cannot export experiment to '{path}': {error}", file=sys.stderr)
-        raise SystemExit(1) from error
+        logger.error("Cannot export experiment (type=%s).", type(error).__name__)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

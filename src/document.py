@@ -1,8 +1,13 @@
 """Document-mode retrieval, context construction and local generation."""
 
-from europe_pmc import log, retrieve_documents
+import logging
+
+from europe_pmc import retrieve_documents
+from instrumentation import RunMetrics
 from llm import DEFAULT_MODEL, generate_answer
 from retrieval import EMBEDDING_MODEL, Passage, chunk_text, semantic_search
+
+logger = logging.getLogger("bionoesis.document")
 
 
 def build_context(passages: list[Passage]) -> str:
@@ -27,40 +32,53 @@ def build_prompt(question: str, protein: str, passages: list[Passage],
 
 def retrieve_passages(question: str, protein: str, limit: int = 10,
                       abstracts_only: bool = False, top_k: int = 5,
-                      document_timeout: float = 60) -> list[Passage]:
+                       document_timeout: float = 60, metrics: RunMetrics | None = None) -> list[Passage]:
     """Retrieve and rank passages without generating an answer."""
-    documents = retrieve_documents(
-        protein, question, limit, abstracts_only, document_timeout=document_timeout
-    )
-    passages = [Passage(text, doc) for doc in documents for text in chunk_text(doc.text)]
-    log(f"Created {len(passages)} passages (up to 500 characters each).")
+    metrics = metrics or RunMetrics()
+    with metrics.stage("document_retrieval", sample_memory=True):
+        documents = retrieve_documents(
+            protein, question, limit, abstracts_only, document_timeout=document_timeout, metrics=metrics
+        )
+    with metrics.stage("chunking", sample_memory=True):
+        passages = [Passage(text, doc) for doc in documents for text in chunk_text(doc.text)]
+    stats = metrics.statistics["documentary"]
+    if stats is not None:
+        stats["passages_created"] = len(passages)
+        stats["passages_vectorized"] = 0
+        stats["passages_semantically_selected"] = 0
+    logger.info("Created %s passages (up to 500 characters each).", len(passages))
     if not passages:
-        log("No accessible evidence found; generation skipped.")
+        logger.info("No accessible evidence found; generation skipped.")
         return []
-    from sentence_transformers import SentenceTransformer
+    with metrics.stage("embedding_model_loading", sample_memory=True):
+        from sentence_transformers import SentenceTransformer
 
-    log(f"Loading embedding model: {EMBEDDING_MODEL}...")
-    encoder = SentenceTransformer(EMBEDDING_MODEL)
-    log("Embedding and ranking passages...")
-    selected = semantic_search(f"{protein}: {question}", passages, encoder, top_k)
-    log(f"Selected {len(selected)} passages, {sum(len(p.text) for p in selected)} context characters.")
+        logger.info("Loading embedding model: %s", EMBEDDING_MODEL)
+        encoder = SentenceTransformer(EMBEDDING_MODEL)
+    selected = semantic_search(f"{protein}: {question}", passages, encoder, top_k, metrics=metrics)
+    if stats is not None:
+        stats["passages_semantically_selected"] = len(selected)
+    logger.info("Selected %s passages.", len(selected))
     return selected
 
 
 def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
                     limit: int = 10, abstracts_only: bool = False, top_k: int = 5,
                     language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
-                    document_timeout: float = 60):
+                    document_timeout: float = 60, metrics: RunMetrics | None = None):
     """Retrieve and rank scientific evidence before generating an answer."""
+    metrics = metrics or RunMetrics()
     selected = retrieve_passages(question, protein, limit, abstracts_only, top_k,
-                                 document_timeout)
+                                 document_timeout, metrics=metrics)
     if not selected:
         return None, []
-    log(f"Generating answer with {model}...")
-    context = build_context(selected)
+    logger.info("Generating answer with %s...", model)
+    with metrics.stage("context_and_prompt_building", sample_memory=True):
+        context = build_context(selected)
+        prompt = build_prompt(question, protein, selected, context)
     return generate_answer(
-        build_prompt(question, protein, selected, context), model=model, language=language,
+        prompt, model=model, language=language,
         timeout=timeout,
         max_tokens=max_tokens,
-        context=context,
+        context=context, metrics=metrics,
     ), selected
