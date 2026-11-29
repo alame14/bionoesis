@@ -121,6 +121,8 @@ def test_write_failure_preserves_old_transaction(tmp_path, monkeypatch):
 @pytest.mark.parametrize("options", [
     ["--no-cache", "--refresh-cache"], ["--clear-cache", "--question", "q"],
     ["--cache-ttl-days", "nan"], ["--cache-ttl-days", "0"], ["--cache-ttl-days", "inf"],
+    ["--no-cache", "--allow-stale-cache"], ["--refresh-cache", "--allow-stale-cache"],
+    ["--clear-cache", "--allow-stale-cache"],
 ])
 def test_invalid_cache_options_do_not_network(monkeypatch, options):
     get = Mock()

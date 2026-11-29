@@ -151,7 +151,7 @@ def test_europe_search_fallback_and_transport_attempts(monkeypatch):
     monkeypatch.setattr(europe_pmc.time, "sleep", sleep)
     docs = europe_pmc.retrieve_documents("ANXA2", 'Role "quoted"?', abstracts_only=True, metrics=metrics)
     assert len(docs) == 1
-    sleep.assert_called_once_with(2)
+    sleep.assert_called_once_with(1)
     traces = metrics.external_requests
     assert [trace["attempt"] for trace in traces] == [1, 2, 1]
     assert [trace["result_count"] for trace in traces] == [None, 0, 1]

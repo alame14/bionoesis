@@ -83,7 +83,7 @@ def test_empty_search_retries_protein_only(monkeypatch):
     assert get.call_args.kwargs["timeout"] == 60
 
 
-def test_document_timeout_retries_once_and_logs_timing(monkeypatch, caplog):
+def test_document_timeout_retries_once_then_succeeds(monkeypatch, caplog):
     caplog.set_level("INFO", logger="bionoesis")
     get = Mock(side_effect=[europe_pmc.requests.Timeout(), Mock()])
     sleep = Mock()
@@ -91,17 +91,17 @@ def test_document_timeout_retries_once_and_logs_timing(monkeypatch, caplog):
     monkeypatch.setattr(europe_pmc.time, "sleep", sleep)
     europe_pmc.request_document("url", timeout=90)
     assert get.call_count == 2
-    sleep.assert_called_once_with(2)
+    sleep.assert_called_once_with(1)
     assert get.call_args.kwargs["timeout"] == 90
     logs = caplog.text
-    assert "Retrying" in logs
-    assert "response received in" in logs
+    assert "event=source_retry" in logs and "decision=retry" in logs
+    assert "event=request_finished" in logs
 
 
 def test_document_network_failure_is_explicit(monkeypatch):
     get = Mock(side_effect=europe_pmc.requests.ConnectionError("connection lost"))
     monkeypatch.setattr(europe_pmc.requests, "get", get)
     monkeypatch.setattr(europe_pmc.time, "sleep", Mock())
-    with pytest.raises(europe_pmc.requests.RequestException, match="Europe PMC.*2 attempts.*60"):
+    with pytest.raises(europe_pmc.requests.ConnectionError):
         europe_pmc.request_document("url", timeout=60)
-    assert get.call_count == 2
+    assert get.call_count == 3

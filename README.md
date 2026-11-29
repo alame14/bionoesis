@@ -161,10 +161,44 @@ results. See [Exploratory experiments](docs/EXPERIMENTS.md) for the initial comp
 | `--clear-cache` | Disabled | Standalone maintenance: delete only application cache entries and exit |
 | `--cache-dir PATH` | XDG cache directory, then `bionoesis` | Select application cache storage |
 | `--cache-ttl-days` | `7` | Positive validity period for external source data |
+| `--allow-stale-cache` | Disabled | Permit compatible expired source data only after temporary acquisition failure |
 
 Numeric limits and timeouts must be positive. Source-specific parameters apply
 only to modes using that source. Alternative generation models can be selected,
 but compatibility and answer quality have not been systematically evaluated.
+
+### Source cache and resilience
+
+Validated UniProt/Europe PMC responses and passage/query embeddings share a local
+SQLite cache. Expired source entries are retained but not used by default; hits
+preserve the original retrieval date. A fully warm embedding cache avoids loading
+the encoder. `--no-cache`, `--refresh-cache` and standalone `--clear-cache` are
+mutually exclusive. `--allow-stale-cache` cannot be combined with any of these
+three flags. Storage failures are reported and ordinary retrieval continues
+without persistence; clearing a foreign or incompatible database is refused.
+
+Both sources retry temporary connection/timeouts and HTTP 429/500/502/503/504 up
+to three total attempts, waiting one then two seconds. Applicable `Retry-After`
+values are respected. If the requested wait exceeds 30 seconds, retries stop
+rather than run prematurely. Ollama generation is never automatically retried.
+The configured timeouts apply per attempt, not to the entire acquisition.
+
+With `--allow-stale-cache`, a compatible expired entry can supply data after
+temporary failure; logs and schema 1.3 record its original date and age. Permanent
+errors, invalid responses and interruptions never enable this fallback. A source
+failure is not an empty search and does not change the requested retrieval mode.
+
+Publication notices are deduplicated by normalized DOI/PMID/PMCID before fetching
+full texts or computing embeddings. Conflicting identifier components are kept
+separate. Provenance retains all notices of merged publications. Full-text HTTP
+403/404 or an article without a usable body permits an abstract fallback; invalid
+XML and exhausted technical failures stop retrieval unless authorized stale data
+is available. `--abstracts-only` never requests or reads cached full texts.
+
+Cache counts describe avoided work, not estimated speedups. In particular,
+`passages_vectorized` now counts actual unique passage encode inputs (including
+recomputations), while `passage_embeddings_reused` counts cached passage use.
+Cold/warm durations from different runs are not controlled performance measures.
 
 Prefer an English scientific question and explicit `--language en` for the
 documented examples. Language selection affects generation only: questions and

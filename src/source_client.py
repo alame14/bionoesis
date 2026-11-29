@@ -5,17 +5,88 @@ import json
 import logging
 import sys
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import math
 from xml.etree.ElementTree import ParseError
+
+import requests
 
 from cache import cache_key, timestamp
 from instrumentation import RunMetrics
+from logging_config import LoggingFailure
 logger = logging.getLogger("bionoesis.source_client")
+RETRY_STATUSES = (429, 500, 502, 503, 504)
+MAX_ATTEMPTS = 3
+RETRY_AFTER_CAP = 30
 
 
 def retry_configuration():
-    return {"policy": "legacy", "sources": {
-        "UniProt": {"max_attempts": 1, "delays_seconds": [], "retry_statuses": [], "retry_after_cap_seconds": None},
-        "Europe PMC": {"max_attempts": 2, "delays_seconds": [2], "retry_statuses": [], "retry_after_cap_seconds": None}}}
+    return {"policy": "bounded_transient_v1", "sources": {
+        source: {"max_attempts": MAX_ATTEMPTS, "delays_seconds": [1, 2],
+                 "retry_statuses": list(RETRY_STATUSES), "retry_after_cap_seconds": RETRY_AFTER_CAP}
+        for source in ("UniProt", "Europe PMC")}}
+
+
+def retry_after(value):
+    """Parse seconds or an HTTP date; never accept nonfinite or negative delays."""
+    if not isinstance(value, str):
+        return None
+    try:
+        if value.strip().isdigit():
+            number = int(value.strip())
+            # Preserve the stop decision even for an integer too large for float.
+            seconds = float(number) if number < 10**100 else float(RETRY_AFTER_CAP + 1)
+        else:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo is None:
+                return None
+            seconds = max(0.0, (date - datetime.now(timezone.utc)).total_seconds())
+        return seconds if math.isfinite(seconds) and seconds >= 0 else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def request_source(source, operation, endpoint, params, timeout, metrics, stage):
+    """Run bounded transport retries only; parsing and cache policy live above it."""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        response = None
+        transport_error = None
+        try:
+            with metrics.stage(stage):
+                response = metrics.request(source, operation, "GET", endpoint,
+                    lambda: requests.get(endpoint, params=params, timeout=timeout) if params is not None
+                    else requests.get(endpoint, timeout=timeout), parameters=params, attempt=attempt)
+        except (requests.Timeout, requests.ConnectionError) as error:
+            transport_error = error
+        trace = metrics.external_requests[-1]
+        status = trace["status_code"]
+        temporary = transport_error is not None or status in RETRY_STATUSES
+        trace["retryable"] = temporary
+        trace["retry_after_seconds"] = retry_after(response.headers.get("Retry-After")) if response is not None and temporary else None
+        trace["retry_wait_duration_seconds"] = 0.0
+        if not temporary:
+            trace["retry_decision"] = "success" if status is None or status < 400 else "stop_permanent"
+            return response
+        delay = max(float(attempt), trace["retry_after_seconds"] or 0.0)
+        decision = ("retry_after_exceeds_cap" if delay > RETRY_AFTER_CAP else
+                    "exhausted" if attempt == MAX_ATTEMPTS else "retry")
+        trace["retry_decision"] = decision
+        if response is not None:
+            response.close()
+        logger.warning("event=source_retry source=%s attempt=%s decision=%s status_code=%s",
+                       source, attempt, decision, status)
+        if decision != "retry":
+            if transport_error is not None:
+                raise transport_error
+            raise requests.HTTPError("Temporary source failure", response=response)
+        start = time.perf_counter()
+        try:
+            time.sleep(delay)
+        finally:
+            elapsed = time.perf_counter() - start
+            trace["retry_wait_duration_seconds"] = elapsed
+            metrics.retry_wait_duration = (metrics.retry_wait_duration or 0.0) + elapsed
 
 
 def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None, metrics=None, xml=False):
@@ -31,12 +102,13 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
               "cache_key": cache_key(descriptor), "cache_lookup": "bypassed", "request_ids": [],
               "outcome": None, "data_origin": None, "fetched_at": None, "age_seconds": None,
               "stale": False, "content_sha256": None, "duration_seconds": None,
-              "retry_wait_duration_seconds": None}
+              "retry_wait_duration_seconds": None, "unavailable_reason": None}
     metrics.retrieval_operations.append(record)
 
     def decode(payload):
         value = payload if xml else json.loads(payload)
-        validate(value)
+        if validate(value) is False:
+            raise ValueError("Unusable cached resource")
         return value
 
     entry = None
@@ -46,7 +118,7 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
         if entry is not None and not entry.stale:
             try:
                 value = decode(entry.payload)
-            except (ValueError, TypeError, KeyError, ParseError):
+            except (ValueError, TypeError, KeyError, AttributeError, IndexError, ParseError):
                 record["cache_lookup"] = "invalid"
             else:
                 record.update(data_origin="cache_fresh", fetched_at=entry.created_at,
@@ -57,15 +129,38 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
         before = len(metrics.external_requests)
         response = None
         try:
-            response = fetch()
+            try:
+                response = fetch()
+            except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as error:
+                status = getattr(getattr(error, "response", None), "status_code", None)
+                temporary = isinstance(error, (requests.Timeout, requests.ConnectionError)) or status in RETRY_STATUSES
+                if (temporary and cache is not None and cache.config.enabled and cache.config.allow_stale
+                        and not cache.config.refresh and entry is not None and entry.stale):
+                    try:
+                        value = decode(entry.payload)
+                    except (ValueError, TypeError, KeyError, AttributeError, IndexError, ParseError):
+                        raise error from None
+                    record.update(data_origin="cache_stale", fetched_at=entry.created_at,
+                                  age_seconds=entry.age_seconds, stale=True, outcome="success",
+                                  content_sha256=hashlib.sha256(entry.payload).hexdigest())
+                    metrics.degrade("stale_cache", source, record["operation_id"], "temporary_source_failure",
+                                    entry.created_at, entry.age_seconds)
+                    logger.warning("event=stale_cache source=%s age_seconds=%.3f operation_id=%s",
+                                   source, entry.age_seconds, record["operation_id"])
+                    return value, record
+                raise
             if source == "UniProt" and operation == "protein_entry" and response.status_code == 404:
                 raise ValueError("No UniProt entry found for the supplied accession.")
             if xml and response.status_code in (403, 404):
                 record["outcome"] = "unavailable"
+                record["unavailable_reason"] = f"http_{response.status_code}"
                 return None, record
             response.raise_for_status()
             value = response.content if xml else response.json()
-            validate(value)
+            if validate(value) is False:
+                record["outcome"] = "unavailable"
+                record["unavailable_reason"] = "no_usable_body"
+                return None, record
             payload = value if xml else json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
             fetched_at = timestamp()
             record.update(data_origin="network", fetched_at=fetched_at, age_seconds=0.0, outcome="success",
@@ -73,12 +168,19 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
             if cache is not None:
                 cache.put(namespace, descriptor, payload, fetched_at)
             return value, record
+        except (ValueError, TypeError, KeyError, ParseError) as error:
+            if len(metrics.external_requests) > before:
+                metrics.external_requests[-1]["validation_error_type"] = type(error).__name__
+            raise
         finally:
             for trace in metrics.external_requests[before:]:
-                trace.update(logical_operation_id=record["operation_id"], retryable=None,
-                             retry_decision=None, retry_after_seconds=None,
-                             retry_wait_duration_seconds=None, validation_error_type=None)
+                trace["logical_operation_id"] = record["operation_id"]
+                for field in ("retryable", "retry_decision", "retry_after_seconds", "retry_wait_duration_seconds", "validation_error_type"):
+                    trace.setdefault(field, None)
                 record["request_ids"].append(trace["request_id"])
+            waits = [trace["retry_wait_duration_seconds"] for trace in metrics.external_requests[before:]
+                     if trace.get("retry_wait_duration_seconds") is not None]
+            record["retry_wait_duration_seconds"] = sum(waits) if waits else None
             if response is not None:
                 pending_error = sys.exc_info()[0] is not None
                 try:
@@ -88,9 +190,14 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
                         raise
     finally:
         record["duration_seconds"] = time.perf_counter() - start
-        logger.info("event=source_operation operation_id=%s source=%s cache_lookup=%s origin=%s outcome=%s duration_seconds=%.6f",
-                    record["operation_id"], source, record["cache_lookup"], record["data_origin"],
-                    record["outcome"], record["duration_seconds"])
+        pending_error = sys.exc_info()[0] is not None
+        try:
+            logger.info("event=source_operation operation_id=%s source=%s cache_lookup=%s origin=%s outcome=%s duration_seconds=%.6f",
+                        record["operation_id"], source, record["cache_lookup"], record["data_origin"],
+                        record["outcome"], record["duration_seconds"])
+        except LoggingFailure:
+            if not pending_error:
+                raise
 
 
 def provenance(operation):

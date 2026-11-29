@@ -524,8 +524,6 @@ database snapshot, or deterministic-generation guarantee is implied.
 See [Experiments](EXPERIMENTS.md) for experimental observations and
 explanatory hypotheses.
 
-## Manual streaming validation (not an experimental result)
-
 ## Local cache and additive export schema 1.3
 
 `cache.py` provides a lazy, versioned SQLite store shared by source responses and
@@ -580,6 +578,37 @@ Durations overlap enclosing stages and must not be added to parent timings.
 Unknown/non-applicable measurements remain null, applicable empty collections
 are empty arrays, and measured zero counts are zero. Source failures still do
 not produce partial experiment exports.
+
+### Bounded source requests and documentary decisions
+
+UniProt and Europe PMC share three total attempts for transport timeout/connection
+errors and HTTP 429, 500, 502, 503, 504. Default sleeps are 1 and 2 seconds, with
+valid `Retry-After` seconds/HTTP dates taking precedence when larger. A wait above
+30 seconds stops retries; the client never truncates the wait and retries early.
+Actual sleep time is measured separately. Permanent errors, malformed responses
+and voluntary interruption are not retried. Ollama uses its unchanged policy.
+
+Fresh cache hits skip HTTP. After temporary failure only, `--allow-stale-cache`
+permits a valid compatible expired entry; the original date/age and failed actual
+attempts remain visible. Refresh and stale are incompatible. Successful empty
+searches still allow the historical functional fallback query, but technical
+failure never triggers that query or an automatic retrieval-mode switch.
+
+`publications.py` groups complete transitive identifier components before any
+full-text request. A component with conflicting values in an identifier namespace
+is kept entirely split. Compatible groups preserve source records and identifiers,
+select the most complete abstract, and retain first-input group ranking. Multiple
+passages/citations from one retained publication remain possible.
+
+JATS article bodies are extracted with namespace support. A 403/404 or valid
+article without a usable body permits abstract fallback; malformed XML, unexpected
+root elements and exhausted technical failures do not silently downgrade to an
+abstract. A compatible stale full-text response may recover a temporary failure
+only when explicitly allowed. Abstract-only mode does not even read full-text
+cache entries. Content-selection reasons and degradation events explain the
+difference between normal unavailability, successful empty evidence, and failure.
+
+## Manual streaming validation (not an experimental result)
 
 Run the README examples for all four modes with and without `--stream`, using
 new JSON/LOG filenames and abstracts only for documentary retrieval. Check

@@ -83,12 +83,16 @@ def test_missing_protein_and_accession(monkeypatch):
 
 
 @pytest.mark.parametrize("error", [requests.Timeout("timeout"), requests.ConnectionError("offline"), requests.HTTPError("503")])
-def test_network_errors_propagate_without_retry(monkeypatch, error):
+def test_network_errors_propagate_after_bounded_retry(monkeypatch, error):
     get = Mock(side_effect=error)
     monkeypatch.setattr(uniprot.requests, "get", get)
+    import source_client
+    sleep = Mock()
+    monkeypatch.setattr(source_client.time, "sleep", sleep)
     with pytest.raises(requests.RequestException):
         uniprot.retrieve_protein("ANXA2")
-    assert get.call_count == 1
+    assert get.call_count == (1 if isinstance(error, requests.HTTPError) else 3)
+    assert sleep.call_count == (0 if isinstance(error, requests.HTTPError) else 2)
 
 
 def test_http_status_checked(monkeypatch):

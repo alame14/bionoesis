@@ -17,7 +17,7 @@ STAGES = (
     "document_retrieval", "document_search_requests", "document_full_text_requests",
     "document_preparation", "chunking", "embedding_model_loading",
     "passage_embeddings", "query_embedding", "semantic_selection",
-    "context_selection", "context_and_prompt_building", "generation_call",
+    "context_selection", "context_and_prompt_building", "generation_call", "document_deduplication",
 )
 
 
@@ -50,6 +50,8 @@ class RunMetrics:
     def degrade(self, kind, source=None, operation_id=None, reason=None, fetched_at=None, age_seconds=None):
         self.degradations.append({"kind": kind, "source": source, "operation_id": operation_id,
                                   "reason": reason, "fetched_at": fetched_at, "age_seconds": age_seconds})
+        logger.warning("event=degraded kind=%s source=%s operation_id=%s reason=%s age_seconds=%s",
+                       kind, source, operation_id, reason, age_seconds)
 
     def cache_summary(self):
         counters = {}
@@ -129,7 +131,9 @@ class RunMetrics:
         record = {"request_id": request_id, "source": source, "operation": operation,
                   "method": method, "endpoint": endpoint, "parameters": parameters,
                   "attempt": attempt, "started_at": utc_timestamp(), "duration_seconds": None,
-                  "status_code": None, "error_type": None, "result_count": None}
+                   "status_code": None, "error_type": None, "result_count": None}
+        record.update(logical_operation_id=None, retryable=None, retry_decision=None,
+                      retry_after_seconds=None, retry_wait_duration_seconds=None, validation_error_type=None)
         self.external_requests.append(record)
         request_logger = logging.getLogger("bionoesis." + {"Europe PMC": "europe_pmc", "UniProt": "uniprot", "Ollama": "llm"}[source])
         request_logger.info("event=request_started request_id=%s source=%s operation=%s attempt=%s",

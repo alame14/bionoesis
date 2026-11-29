@@ -7,7 +7,8 @@ from xml.etree import ElementTree
 
 import requests
 from instrumentation import RunMetrics
-from source_client import acquire, provenance
+from source_client import acquire, provenance, request_source
+from publications import deduplicate
 
 BASE_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 logger = logging.getLogger("bionoesis.europe_pmc")
@@ -28,31 +29,26 @@ class Document:
     provenance: list[dict] = field(default_factory=list)
     identifiers: dict = field(default_factory=dict)
     source_records: list[dict] = field(default_factory=list)
+    content_selection: dict = field(default_factory=dict)
+
+
+def extract_full_text(payload):
+    """Return a nonempty JATS article body, None when legitimately unavailable."""
+    root = ElementTree.fromstring(payload)
+    if root.tag.rsplit("}", 1)[-1] != "article":
+        raise ValueError("Expected an article XML response")
+    body = next((element for element in root.iter() if element.tag.rsplit("}", 1)[-1] == "body"), None)
+    if body is None:
+        return None
+    return " ".join(" ".join(body.itertext()).split()) or None
 
 
 def request_document(url: str, timeout: float, params=None, metrics: RunMetrics | None = None):
-    """Fetch a resource with one retry for transient transport failures."""
+    """Fetch a Europe PMC resource using the shared bounded transport policy."""
     metrics = metrics or RunMetrics()
     operation = "document_search" if params is not None else "full_text"
     stage = "document_search_requests" if params is not None else "document_full_text_requests"
-    for attempt in range(2):
-        try:
-            with metrics.stage(stage):
-                response = metrics.request("Europe PMC", operation, "GET", url,
-                                           lambda: requests.get(url, params=params, timeout=timeout),
-                                           parameters=params, attempt=attempt + 1)
-        except (requests.Timeout, requests.ConnectionError) as error:
-            logger.warning("Europe PMC transport failure (attempt %s/2, type=%s).", attempt + 1, type(error).__name__)
-            if attempt == 0:
-                logger.warning("Retrying Europe PMC request in 2 seconds...")
-                time.sleep(2)
-                continue
-            raise requests.RequestException(
-                f"Europe PMC document request failed after 2 attempts "
-                f"(document timeout: {timeout:g} seconds)"
-            ) from None
-        logger.info("Europe PMC response received in %.2f s.", metrics.external_requests[-1]["duration_seconds"])
-        return response
+    return request_source("Europe PMC", operation, url, params, timeout, metrics, stage)
 
 
 def retrieve_documents(
@@ -85,6 +81,12 @@ def retrieve_documents(
                     or not isinstance(value["resultList"].get("result"), list)
                     or not all(isinstance(item, dict) for item in value["resultList"]["result"])):
                 raise ValueError("Invalid Europe PMC response")
+            for item in value["resultList"]["result"]:
+                for name in ("id", "source", "title", "authorString", "pubYear", "doi", "pmcid", "pmid", "abstractText"):
+                    if item.get(name) is not None and not isinstance(item[name], str):
+                        raise ValueError("Invalid Europe PMC metadata")
+                if item.get("abstractText"):
+                    ElementTree.fromstring(f"<root>{item['abstractText']}</root>")
         data, operation = acquire("Europe PMC", "document_search", f"{BASE_URL}/search", params,
             lambda: request_document(f"{BASE_URL}/search", document_timeout, params, metrics),
             validate, cache=cache, metrics=metrics)
@@ -100,33 +102,42 @@ def retrieve_documents(
         logger.info("No results for protein and question; retrying with protein only (semantic ranking follows).")
         records, search_operation = search(f'"{escaped_protein}"')
     logger.info("Europe PMC returned %s records.", len(records))
+    with metrics.stage("document_deduplication"):
+        records, metrics.deduplication = deduplicate(records)
+    if metrics.deduplication["conflicts"]:
+        logger.warning("event=publication_identifier_conflict components=%s", len(metrics.deduplication["conflicts"]))
+    logger.info("event=publications_deduplicated removed=%s retained=%s",
+                metrics.deduplication["duplicates_removed"], len(records))
     documents = []
     for record in records:
         document_provenance = [provenance(search_operation)]
         with metrics.stage("document_preparation"):
             identifier = record.get("id", "")
             source = record.get("source", "MED")
-            abstract = record.get("abstractText", "")
+            abstract = record.get("abstractText") or ""
             if abstract:
                 abstract = " ".join(ElementTree.fromstring(f"<root>{abstract}</root>").itertext())
             text, content_type = abstract, "abstract"
             pmcid = record.get("pmcid")
+            selection = {"requested": "abstract" if abstracts_only else "full_text_preferred",
+                         "selected": "abstract", "reason": "abstracts_only" if abstracts_only else "no_pmcid"}
         if not abstracts_only and pmcid:
             logger.info("Fetching full text.")
             endpoint = f"{BASE_URL}/{pmcid}/fullTextXML"
             full_xml, full_operation = acquire("Europe PMC", "full_text", endpoint, None,
                 lambda: request_document(endpoint, document_timeout, metrics=metrics),
-                ElementTree.fromstring, cache=cache, metrics=metrics, xml=True)
+                lambda payload: extract_full_text(payload) is not None, cache=cache, metrics=metrics, xml=True)
             document_provenance.append(provenance(full_operation))
             if full_xml is None:
+                selection["reason"] = full_operation.get("unavailable_reason", "unavailable")
                 logger.warning("Full text unavailable; using abstract if available.")
             else:
                 with metrics.stage("document_preparation"):
-                    root = ElementTree.fromstring(full_xml)
-                    body = root.find(".//body")
-                    if body is not None:
-                        text = " ".join(" ".join(body.itertext()).split())
-                        content_type = "full text"
+                    text = extract_full_text(full_xml)
+                    content_type = "full text"
+                    selection.update(selected="full text", reason="usable_body")
+        if not abstracts_only and content_type == "abstract":
+            metrics.degrade("full_text_fallback", "Europe PMC", search_operation["operation_id"], selection["reason"])
         if not text.strip():
             stats["documents_skipped_no_text"] += 1
             logger.info("Skipping a record without accessible text.")
@@ -138,6 +149,8 @@ def retrieve_documents(
                 url=f"https://europepmc.org/article/{source}/{identifier}",
                 text=text, content_type=content_type, doi=record.get("doi", ""),
                 provenance=document_provenance,
+                identifiers=record["_identifiers"], source_records=record["_source_records"],
+                content_selection=selection,
             )
             documents.append(document)
             stats["documents_retrieved"] += 1

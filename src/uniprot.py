@@ -6,7 +6,7 @@ import re
 
 import requests
 from instrumentation import RunMetrics
-from source_client import acquire, provenance
+from source_client import acquire, provenance, request_source
 
 BASE_URL = "https://rest.uniprot.org/uniprotkb"
 CATEGORIES = ("FUNCTION", "SUBCELLULAR LOCATION", "PATHWAY", "DISEASE", "GO", "Reactome")
@@ -100,11 +100,8 @@ def retrieve_protein(identifier: str, timeout: float = 60, metrics: RunMetrics |
 
     def fetch(url, params=None):
         def network():
-            with metrics.stage("structured_requests"):
-                return metrics.request("UniProt", "protein_search" if params else "protein_entry", "GET", url,
-                                    lambda: requests.get(url, params=params, timeout=timeout)
-                                    if params is not None else requests.get(url, timeout=timeout),
-                                    parameters=params)
+            return request_source("UniProt", "protein_search" if params else "protein_entry", url,
+                                  params, timeout, metrics, "structured_requests")
         def validate(value):
             if not isinstance(value, dict):
                 raise ValueError("Invalid UniProt response")

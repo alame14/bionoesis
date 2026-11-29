@@ -278,6 +278,54 @@ def test_cold_and_warm_cli_use_real_components_without_reloading(monkeypatch, tm
     assert post.call_count == 2
 
 
+@pytest.mark.parametrize("mode,failed_source", [("document", "Europe PMC"), ("graph", "UniProt"),
+    ("hybrid", "UniProt"), ("hybrid", "Europe PMC")])
+@pytest.mark.parametrize("allow", [False, True])
+def test_source_outage_preserves_modes_and_only_explicit_stale_allows_generation(
+        monkeypatch, tmp_path, mode, failed_source, allow):
+    from datetime import timedelta, timezone
+    from cache import LocalCache, CacheConfig
+    import source_client
+    import requests
+
+    post, factory = setup_complete_pipeline(monkeypatch)
+    directory = tmp_path / "cache"
+    argv = ["main.py", "--mode", mode, "--protein", "ANXA2", "--question", "Role?",
+            "--abstracts-only", "--cache-dir", str(directory)]
+    monkeypatch.setattr(sys, "argv", argv)
+    main.main()
+    cache = LocalCache(CacheConfig(directory))
+    date = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    namespace = "uniprot_response" if failed_source == "UniProt" else "europe_pmc_search"
+    with cache.open():
+        cache.connection.execute("UPDATE entries SET created_at=? WHERE namespace=?", (date, namespace))
+    cache.close()
+    original = main.requests.get
+    def failing_get(url, **kwargs):
+        if ("uniprot.org" in url if failed_source == "UniProt" else "europepmc" in url):
+            response = Mock(status_code=503, headers={})
+            response.raise_for_status.side_effect = requests.HTTPError(response=response)
+            return response
+        return original(url, **kwargs)
+    monkeypatch.setattr(main.requests, "get", failing_get)
+    monkeypatch.setattr(source_client.time, "sleep", Mock())
+    path = tmp_path / "outage.json"
+    monkeypatch.setattr(sys, "argv", argv + ["--export", str(path)] + (["--allow-stale-cache"] if allow else []))
+    if allow:
+        main.main()
+        data = json.loads(path.read_text())
+        assert data["mode"] == mode and data["status"] == "completed"
+        assert data["degradation"]["active"]
+        stale = [operation for operation in data["retrieval"]["operations"] if operation["stale"]]
+        assert len(stale) == 1 and stale[0]["source"] == failed_source
+        assert stale[0]["fetched_at"] == date and len(stale[0]["request_ids"]) == 3
+        assert post.call_count == 2
+    else:
+        with pytest.raises(SystemExit, match="1"):
+            main.main()
+        assert not path.exists() and post.call_count == 1
+
+
 @pytest.mark.parametrize("mode", BASELINE)
 @pytest.mark.parametrize("level", ["DEBUG", "INFO", "ERROR"])
 @pytest.mark.parametrize("stream", [False, True])

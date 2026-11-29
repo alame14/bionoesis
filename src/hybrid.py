@@ -143,6 +143,7 @@ def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
         return None, context
     if not context.passages or not context.protein.knowledge:
         source = "Europe PMC" if context.passages else "UniProt"
+        metrics.degrade("single_source_evidence", source, reason="other_source_empty_or_omitted")
         logger.warning("Hybrid answer relies on a single knowledge source: %s.", source)
     with metrics.stage("context_and_prompt_building", sample_memory=True):
         evidence = build_context(context)

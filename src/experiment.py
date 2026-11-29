@@ -18,7 +18,7 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
                            **{key: getattr(doc, key) for key in
                                ("identifier", "title", "authors", "year", "url", "content_type", "doi")}})
         references[-1].update(provenance=doc.provenance, identifiers=doc.identifiers,
-                              source_records=doc.source_records)
+                              source_records=doc.source_records, content_selection=doc.content_selection)
         documentary.append({"reference_id": reference_id, "text": passage.text,
                             "score": passage.score})
     if protein is not None:

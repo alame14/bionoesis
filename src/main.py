@@ -31,6 +31,7 @@ def main() -> None:
     cache_options.add_argument("--clear-cache", action="store_true", help="Delete BioNoesis cache entries only, then exit")
     parser.add_argument("--cache-dir", type=Path, help="Directory containing the application SQLite cache")
     parser.add_argument("--cache-ttl-days", type=float, default=7, help="External data validity in days (default: 7)")
+    parser.add_argument("--allow-stale-cache", action="store_true", help="Allow compatible expired data after temporary source failure")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Ollama model to use")
     parser.add_argument("--timeout", type=float, default=300,
                         help="Ollama generation timeout in seconds (default: 300)")
@@ -55,6 +56,8 @@ def main() -> None:
     args = parser.parse_args()
     if not math.isfinite(args.cache_ttl_days) or args.cache_ttl_days <= 0:
         parser.error("--cache-ttl-days must be finite and positive")
+    if args.allow_stale_cache and (args.no_cache or args.refresh_cache or args.clear_cache):
+        parser.error("--allow-stale-cache cannot be combined with --no-cache, --refresh-cache or --clear-cache")
     if args.clear_cache:
         allowed = {"--clear-cache", "--cache-dir", "--log-level", "--log-file"}
         if any(token.split("=", 1)[0] not in allowed for token in sys.argv[1:] if token.startswith("--")):
@@ -62,7 +65,7 @@ def main() -> None:
     elif args.question is None or args.protein is None:
         parser.error("--question and --protein are required")
     args.cache_config = CacheConfig(args.cache_dir, not args.no_cache, args.refresh_cache,
-                                    args.cache_ttl_days * 86400)
+                                    args.cache_ttl_days * 86400, args.allow_stale_cache)
     database = args.cache_config.path / "cache.sqlite3"
     for output in (args.export, args.log_file):
         if output and Path(output).resolve() == database.resolve():
