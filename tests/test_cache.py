@@ -18,6 +18,7 @@ from instrumentation import RunMetrics
 import main
 import retrieval
 from retrieval import Passage, semantic_search, vector_payload
+from retrieval import embedding_identity as resolve_local_embedding_identity
 
 
 def test_keys_are_stable_and_sensitive():
@@ -192,6 +193,7 @@ def test_partial_cache_only_calculates_missing_vectors(tmp_path, monkeypatch):
     assert fake.encode.call_args_list[1].args[0] == "query: new question"
     assert metrics.statistics["documentary"]["passages_vectorized"] == 1
     assert metrics.statistics["documentary"]["passage_embeddings_reused"] == 1
+    assert metrics.statistics["documentary"]["query_embeddings_calculated"] == 1
     cache.close()
 
 
@@ -225,3 +227,83 @@ def test_partial_cache_dimension_mismatch_recomputes_all(tmp_path, monkeypatch):
 def test_invalid_vectors_refused(vector):
     with pytest.raises(ValueError):
         retrieval.decode_vector(vector_payload(vector))
+
+
+def test_loaded_revision_mismatch_stops_before_mixing_or_writing(tmp_path, monkeypatch):
+    fake, _ = encoder(monkeypatch)
+    fake._first_module.return_value.auto_model.config._commit_hash = "unexpected-revision"
+    cache = LocalCache(CacheConfig(tmp_path))
+    with pytest.raises(ValueError, match="immutable revision"):
+        semantic_search("q", [passage()], None, cache=cache)
+    fake.encode.assert_not_called()
+    assert cache.connection.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == 0
+    cache.close()
+
+
+def test_unknown_revision_is_identified_from_loaded_model_not_mutable_alias(tmp_path, monkeypatch):
+    fake, _ = encoder(monkeypatch)
+    fake._first_module.return_value.auto_model.config._commit_hash = "loaded-commit"
+    resolver = Mock(return_value={"name": "model", "revision": None, "encoding": {}})
+    monkeypatch.setattr(retrieval, "embedding_identity", resolver)
+    metrics = RunMetrics()
+    cache = LocalCache(CacheConfig(tmp_path), metrics)
+    semantic_search("q", [passage()], None, cache=cache, metrics=metrics)
+    resolver.assert_called_once()
+    assert metrics.embedding_identity["revision"] == "loaded-commit"
+    descriptors = [json.loads(row[0]) for row in cache.connection.execute("SELECT descriptor FROM entries")]
+    assert len(descriptors) == 2
+    assert all(item["identity"]["revision"] == "loaded-commit" for item in descriptors)
+    cache.close()
+
+
+def test_unknown_unidentifiable_revision_does_not_persist_vectors(tmp_path, monkeypatch):
+    encoder(monkeypatch)
+    monkeypatch.setattr(retrieval, "embedding_identity", lambda: {"name": "model", "revision": None, "encoding": {}})
+    cache = LocalCache(CacheConfig(tmp_path))
+    result = semantic_search("q", [passage()], None, cache=cache)
+    assert result[0].score == 1 and cache.connection is None
+    assert not (tmp_path / DATABASE_NAME).exists()
+
+
+def test_caller_supplied_encoder_never_uses_shared_model_identity(tmp_path, monkeypatch):
+    fake, _ = encoder(monkeypatch)
+    cache = LocalCache(CacheConfig(tmp_path))
+    semantic_search("q", [passage()], fake, cache=cache)
+    assert cache.connection is None
+
+
+def test_semantically_invalid_vector_is_reported_as_invalid_not_hit(tmp_path, monkeypatch):
+    encoder(monkeypatch)
+    metrics = RunMetrics()
+    cache = LocalCache(CacheConfig(tmp_path), metrics)
+    identity = retrieval.embedding_identity()
+    descriptor = {"identity": identity, "text": "passage: one"}
+    cache.put("passage_embedding", descriptor, vector_payload(np.zeros(2, dtype=np.float32)))
+    metrics.cache_operations.clear()
+    semantic_search("q", [passage()], None, cache=cache)
+    assert metrics.cache_summary()["counters"]["passage_embedding"]["lookup_invalid"] == 1
+    cache.close()
+
+
+def test_local_identity_resolution_is_lightweight_and_offline(monkeypatch):
+    lookup = Mock(return_value="/synthetic/snapshots/immutable-commit/config.json")
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(try_to_load_from_cache=lookup))
+    monkeypatch.setattr(retrieval, "version", lambda package: "test-version")
+    identity = resolve_local_embedding_identity()
+    assert identity["revision"] == "immutable-commit"
+    assert identity["encoding"]["max_seq_length"] == 512
+    assert identity["encoding"]["torch"] == "test-version"
+    lookup.assert_called_once_with(retrieval.EMBEDDING_MODEL, "config.json", revision="main")
+
+
+def test_all_cached_dimensions_must_be_compatible(tmp_path, monkeypatch):
+    fake, factory = encoder(monkeypatch)
+    cache = LocalCache(CacheConfig(tmp_path))
+    semantic_search("q", [passage()], None, cache=cache)
+    identity = retrieval.embedding_identity()
+    cache.put("query_embedding", {"identity": identity, "text": "query: q"},
+              vector_payload(np.array([1, 0, 0], dtype=np.float32)))
+    fake.encode.reset_mock()
+    semantic_search("q", [passage()], None, cache=cache)
+    assert fake.encode.call_count == 2
+    cache.close()

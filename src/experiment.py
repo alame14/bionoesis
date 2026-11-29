@@ -105,6 +105,9 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
                      "hybrid_prompt_characters": hybrid.prompt_characters if hybrid else None},
         "external_requests": metrics.external_requests if metrics is not None else [],
         "cache": {"operations": metrics.cache_operations if metrics else [],
+                  "enabled_for_run": (getattr(args, "cache_config", CacheConfig(enabled=False)).enabled
+                                      and args.mode != "direct" and not any(
+                                          event["kind"] == "cache_unavailable" for event in metrics.degradations)) if metrics else None,
                   "storage_failed": any(e["kind"] == "cache_unavailable" for e in metrics.degradations) if metrics else False},
         "degradation": {"active": bool(metrics.degradations) if metrics else False,
                         "events": metrics.degradations if metrics else []},

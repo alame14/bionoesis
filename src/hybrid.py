@@ -119,13 +119,12 @@ def select_context(question: str, protein: Protein, passages: list[Passage],
     return context
 
 
-def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
-                  limit: int = 10, abstracts_only: bool = False, top_k: int = 5,
-                  language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
-                   document_timeout: float = 60, uniprot_timeout: float = 60,
-                   metrics: RunMetrics | None = None,
-                   *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None):
-    """Resolve identity first; source errors propagate without partial generation."""
+def retrieve_hybrid_context(question: str, protein: str, limit: int = 10,
+                            abstracts_only: bool = False, top_k: int = 5,
+                            language: str = "auto", document_timeout: float = 60,
+                            uniprot_timeout: float = 60, metrics: RunMetrics | None = None,
+                            *, cache=None) -> HybridContext:
+    """Prepare the real hybrid evidence independently of generation."""
     metrics = metrics or RunMetrics()
     logger.info("Resolving human protein through UniProt...")
     with metrics.stage("protein_resolution", sample_memory=True):
@@ -139,6 +138,19 @@ def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
     context.embeddings_used = bool(passages)
     logger.info(f"Hybrid context: {len(context.passages)} passages, "
         f"{len(context.protein.knowledge)} annotations, {context.prompt_characters} characters.")
+    return context
+
+
+def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
+                  limit: int = 10, abstracts_only: bool = False, top_k: int = 5,
+                  language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
+                   document_timeout: float = 60, uniprot_timeout: float = 60,
+                   metrics: RunMetrics | None = None,
+                   *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None):
+    """Resolve identity first; source errors propagate without partial generation."""
+    metrics = metrics or RunMetrics()
+    context = retrieve_hybrid_context(question, protein, limit, abstracts_only, top_k,
+                                      language, document_timeout, uniprot_timeout, metrics, cache=cache)
     if not context.passages and not context.protein.knowledge:
         return None, context
     if not context.passages or not context.protein.knowledge:

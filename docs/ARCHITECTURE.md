@@ -28,6 +28,9 @@ main.py
         +-- document.py
 
 All four modes use llm.py for local generation through Ollama.
+
+Source retrieval uses source_client.py and optional cache.py; publications.py
+normalizes and conservatively groups documentary identifiers before preparation.
 ```
 
 The application separates mode orchestration, external knowledge acquisition,
@@ -50,6 +53,9 @@ Retrieval failures propagate to the CLI rather than silently changing modes.
 | `src/experiment.py` | Inspect retained context; serialize selected evidence and create exclusive JSON exports |
 | `src/instrumentation.py` | Collect inclusive durations, retrieval counters, explicit HTTP attempts, and sampled memory |
 | `src/logging_config.py` | Configure application-only console/file handlers with UTC timestamps and experiment IDs |
+| `src/cache.py` | Versioned SQLite storage, timestamps, integrity checks, safe logical maintenance |
+| `src/source_client.py` | Cache-aware logical acquisitions and bounded UniProt/Europe PMC retries |
+| `src/publications.py` | Identifier normalization, transitive deduplication, conflict/provenance preservation |
 | `tests/test_*.py` | Offline tests using HTTP, embedding, and generation mocks |
 
 The project runs as `python src/main.py`; it is not an installable Python package.
@@ -57,14 +63,19 @@ Tests add `src/` to the import path. Runtime dependencies are Requests, NumPy,
 Sentence Transformers (which brings its own model/runtime dependencies), and psutil. Pytest
 is a development dependency. No RDFLib or SPARQL stack is used.
 
+Lightweight local revision lookup uses `huggingface_hub`, already installed by
+Sentence Transformers, without initializing the encoder. The requirements files
+have no added dependencies. Cache identities include installed encoding-library
+versions; no automatic package installation or model download is needed by tests.
+
 ## Main data structures and interfaces
 
 | Dataclass | Contents |
 |---|---|
-| `Document` | Source identifier, title, authors, year, URL, text, content type, optional DOI |
+| `Document` | Existing publication/text fields, plus normalized identifiers, source notices, acquisition provenance and content-selection reason |
 | `Passage` | Passage text, originating `Document`, similarity score |
 | `Knowledge` | Annotation category/value, original UniProt field path, evidence dictionaries |
-| `Protein` | Resolved accession, name, gene, organism, reviewed status, annotations, omission count; derived entry URL |
+| `Protein` | Resolved accession, name, gene, organism, reviewed status, annotations, omission count, acquisition provenance; derived entry URL |
 | `HybridContext` | Selected `Protein` and passages, omitted passage count, full prompt character count |
 | `GenerationResult` | Model name, complete answer, optional Ollama timings/tokens, completion reason, retained prompt/context, client TTFT approximation |
 
@@ -80,13 +91,14 @@ The result is `None` when no evidence is available/retained. HTTP errors and inv
 protein resolution raise exceptions rather than returning a model-only answer.
 
 Retrieval is reusable without generation through `retrieve_documents`,
-`retrieve_passages`, and `retrieve_protein`; prompt builders and selectors are
+`retrieve_passages`, `retrieve_protein`, and `retrieve_hybrid_context`; prompt builders and selectors are
 separate functions. These are internal Python interfaces, not a versioned public API.
 
 Orchestrators and acquisition/ranking/generation functions accept an optional
 `metrics: RunMetrics` collector. The CLI passes one collector throughout a run;
 standalone calls create a local collector if none is supplied. Return types and
-evidence dataclasses are unchanged. The collector has no knowledge of CLI arguments,
+evidence dataclasses retain their existing fields, with additive provenance metadata.
+The collector has no knowledge of CLI arguments,
 JSON export, or evidence contents. Export consumes measurements captured during
 execution rather than reconstructing retrieval statistics from final selections.
 
@@ -102,12 +114,14 @@ validation. The model is asked to acknowledge uncertainty, without enforcement.
 
 1. Search Europe PMC with the quoted protein term and question, requesting up to
    `--limit` records. If no records are returned, search the protein term alone.
-2. Parse abstracts. Unless `--abstracts-only` is set, attempt full-text XML for
+2. Deduplicate notices conservatively by DOI/PMID/PMCID, then parse abstracts.
+   Unless `--abstracts-only` is set, attempt full-text XML for
    records with a PMCID and extract the article body. Unavailable full text
    (HTTP 403/404) permits an abstract fallback; records without usable text are skipped.
 3. Split text at word boundaries into passages of at most 500 characters. There
    is no overlap; a single word exceeding the size limit raises `ValueError`.
-4. Load `intfloat/multilingual-e5-small` lazily through Sentence Transformers.
+4. Resolve cached passage/query vectors first; load `intfloat/multilingual-e5-small`
+   lazily through Sentence Transformers only if compatible vectors are missing.
    Encode passages with `passage: ` and the protein/question query with `query: `.
 5. Rank normalized embeddings by dot product (cosine similarity), retaining up to
    `--top-k` passages without a minimum score or per-publication quota.
@@ -116,7 +130,7 @@ validation. The model is asked to acknowledge uncertainty, without enforcement.
 The prompt includes passage titles and text. Full publication metadata and scores
 remain attached to each passage for CLI reference display. There is no global
 prompt-size cap in this mode; text character limits do not prevent encoder token
-truncation. Embeddings are recomputed on each invocation.
+truncation. Compatible cached embeddings are reused; ranking is recomputed.
 
 ### Graph (structured annotations)
 
@@ -232,9 +246,10 @@ the completion reason is absent. Language selection does not translate searches.
 
 ### Error handling
 
-- Europe PMC logs each transport attempt and retries a timeout/connection error
-  once after two seconds. HTTP errors are not retried. UniProt has no automatic
-  retries. Source request timeouts are distinct from generation timeout.
+- Both sources log each transport attempt and retry temporary transport errors
+  and HTTP 429/500/502/503/504 up to three total attempts. Retry-After and authorized
+  stale-cache policy are detailed below. Source timeouts apply per attempt and
+  remain distinct from generation timeout. Ollama generation is not retried.
 - The CLI reports ordinary pipeline exceptions with a nonzero exit status,
   including malformed XML, missing response fields, and embedding failures.
   It reports exception types, plus numeric HTTP status when available, not arbitrary
@@ -263,17 +278,18 @@ duration before propagating the exception; failures do not produce a JSON export
 
 | Stage | Boundary and inclusion relationships |
 |---|---|
-| `protein_resolution` | Entire UniProt resolution in graph/hybrid; includes `structured_requests`, `structured_parsing`, validation, and response JSON decoding |
+| `protein_resolution` | Entire UniProt resolution in graph/hybrid; includes cache I/O, retry waits, `structured_requests`, `structured_parsing`, validation, and response JSON decoding |
 | `structured_requests` | Sum of explicit UniProt HTTP attempts, including HTTP response receipt but excluding annotation parsing |
 | `structured_parsing` | Extraction of identity/annotations from the decoded UniProt entry |
-| `document_retrieval` | Entire Europe PMC acquisition; includes search/full-text requests, preparation, response decoding, and existing retry sleeps |
+| `document_retrieval` | Entire Europe PMC acquisition; includes cache I/O, search/full-text requests, deduplication, preparation, decoding, and retry sleeps |
 | `document_search_requests` | Sum of search HTTP attempts, including fallback searches and transport retries; excludes retry sleeps |
 | `document_full_text_requests` | Sum of explicit full-text HTTP attempts; null when none are attempted |
 | `document_preparation` | Accumulated abstract/XML text parsing and document construction; excludes HTTP calls and search JSON decoding |
 | `chunking` | Passage construction using the existing splitter |
 | `embedding_model_loading` | Lazy Sentence Transformers import and encoder construction, including any internal downloads |
-| `passage_embeddings` | Existing passage encode call, without batching/policy changes |
-| `query_embedding` | Existing query encode call |
+| `passage_embeddings` | Actual missing unique passage encode calls, including any necessary full recomputation |
+| `query_embedding` | Actual missing query encode calls |
+| `document_deduplication` | Identifier normalization, connected components, conflict checks and merged notices |
 | `semantic_selection` | Existing dot product, sorting, and top-k selection |
 | `context_selection` | Existing graph/hybrid budget selection, including its trial prompt constructions |
 | `context_and_prompt_building` | Final evidence rendering and mode prompt construction; direct builds only a prompt |
@@ -327,8 +343,12 @@ sampling is outside that stage's timer, but can be included in its parent timer.
 `document_characters`, `passages_created`, `passages_vectorized`, and
 `passages_semantically_selected`. Vectorized means the number of passages in the
 completed passage encode call, not query vectors or internally truncated token counts.
-This can exceed the number ultimately included in hybrid context. No deduplication
-is performed: counts refer to the records processed by the existing algorithm.
+This can exceed the number ultimately included in hybrid context. Since schema
+1.3, vectorized means actual unique inputs submitted to passage encode calls,
+including any recomputation; cached occurrences are counted separately in
+`passage_embeddings_reused`. Documents are counted after identifier deduplication.
+`query_embeddings_reused` counts cached query use. Deduplication counts and
+conflicts are retained in `retrieval.deduplication`.
 
 `retrieval.statistics.structured` records `annotations_retrieved` and
 `annotations_by_category`, before context-budget selection. A non-applicable source
@@ -409,7 +429,8 @@ the trace includes status checking, body decoding, and closure; streaming also
 includes all NDJSON iteration and synchronous text callbacks. Thus generation
 `error_type` also records HTTP, decoding/protocol, callback, and interruption errors
 during consumption while preserving the actual HTTP status (including 200).
-Other HTTP callers and their transport policies are unchanged. This application
+Source attempts keep transport timing separate from decoding, cache I/O and retry
+waits; their policy is described below. This application
 duration is not Ollama's internal generation time or a pure network-transfer time.
 `result_count` is the number of decoded records returned by a search, not the remote
 database's total hit count; it is null for non-search requests or unavailable parsing.
@@ -440,20 +461,20 @@ inspectability over performance optimization and functional completeness.
 |---|---|---|
 | Modular functions and dataclasses | Readability and maintainability | Limited abstraction |
 | Live knowledge APIs | Access to evolving knowledge sources | Network dependency and variable results |
-| In-memory semantic retrieval | No persistent index required | Repeated embedding computation |
+| In-memory semantic retrieval with cached vectors | No persistent search index required | Ranking still recomputed; cache compatibility must be checked |
 | Character-based context budgets | Simple context management | No token-window guarantee |
 | Local language model inference | Local execution and model experimentation | Hardware-dependent performance |
 | Explicit source metadata | Evidence traceability | No automatic verification of generated claims |
 | Synchronous processing with optional text callbacks | Simple execution flow and progressive output | No concurrent retrieval; slow callbacks extend client timings |
 
-The current implementation does not include a persistent index, retrieval
-cache, or local knowledge graph.
+The current implementation includes a local retrieval/embedding cache, but no
+persistent search index or local knowledge graph.
 
 Automatic entity and intent detection, graph enrichment, advanced retrieval,
 and systematic experimental evaluation remain outside the
 scope of this initial prototype.
 
-## Experiment export (schema 1.2)
+## Experiment export (schema 1.3)
 
 `--show-context` and `--export PATH` consume the same retained execution data.
 Without either option, no export representation is built; instrumentation and
@@ -463,7 +484,7 @@ The pipeline duration still excludes final display and export.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | `"1.2"`; independent of the application version |
+| `schema_version` | `"1.3"`; independent of the application version |
 | `experiment_id` | UUID4 shared with application logs and console summary |
 | `timestamp` | Pipeline start, ISO 8601 UTC with timezone |
 | `status` | `completed` or `no_evidence` |
@@ -499,14 +520,14 @@ are no fabricated structured scores, full-document dumps, discarded annotations,
 or inferred biological metadata. Empty source strings remain empty. Consumers
 should tolerate new fields in future schema revisions.
 
-Schema 1.2 is additive to 1.1/1.0: the existing configuration, selected evidence,
+Schema 1.3 is additive to 1.2/1.1/1.0: the existing configuration, selected evidence,
 omission semantics, prompt/context retention, references, and outcome rules remain.
 The previously constant `configuration.generation.stream` now reflects the requested
 mode, even when generation is skipped. Initial latencies are numbers or null;
 `metrics.generation` itself remains null for `no_evidence`. An empty completed
 stream exports `answer: ""` and null initial latencies. Full reconstructed answers,
 not event lists or partial answers, are exported.
-It does not introduce failed/interrupted exports, software/model revision manifests,
+It does not introduce failed/interrupted exports or complete software/generation-model revision manifests,
 database snapshots, or deterministic generation.
 
 The writer serializes and UTF-8 encodes the complete payload before opening the
@@ -518,8 +539,9 @@ process termination or filesystem failure preventing deletion can leave a partia
 file. No fsync/durability guarantee is provided.
 
 `/experiments/` is ignored by Git; custom paths require separate care. Exports may
-contain sensitive questions and copyrighted source passages. No model revision,
-database snapshot, or deterministic-generation guarantee is implied.
+contain sensitive questions and copyrighted source passages. Identifiable embedding
+revisions are recorded, but no generation-model revision, database snapshot, or
+deterministic-generation guarantee is implied.
 
 See [Experiments](EXPERIMENTS.md) for experimental observations and
 explanatory hypotheses.
@@ -578,6 +600,44 @@ Durations overlap enclosing stages and must not be added to parent timings.
 Unknown/non-applicable measurements remain null, applicable empty collections
 are empty arrays, and measured zero counts are zero. Source failures still do
 not produce partial experiment exports.
+
+### Schema 1.3 field contract
+
+| Block | Fields and conventions |
+|---|---|
+| `configuration.cache` | `enabled`, absolute `directory`, `refresh`, `ttl_seconds`, `allow_stale`, `format_version`; requested configuration even in direct mode |
+| `configuration.source_requests` | Policy name and effective source policies: total attempts, default delays, temporary HTTP statuses and Retry-After cap; null in direct mode |
+| `models.embeddings` | Existing `name/used`, plus `revision`, `encoding`, `loaded`; the entire block remains null outside documentary modes |
+| `retrieval.operations[]` | `operation_id`, `source`, `operation`, sanitized `endpoint/parameters`, `cache_key`, `cache_lookup`, actual `request_ids`, `outcome`, `data_origin`, `fetched_at`, `age_seconds`, `stale`, `content_sha256`, `duration_seconds`, measured `retry_wait_duration_seconds`, optional `unavailable_reason` |
+| `references[].provenance[]` | Operation ID, source, origin, original retrieval timestamp, age at use, stale flag and content hash; no source bodies |
+| Documentary reference additions | `identifiers` (normalized DOI/PMID/PMCID, null when absent), `source_records` (original notice IDs/URLs), `content_selection` (requested/selected/reason) |
+| `retrieval.deduplication` | Input/retained/removed counts, compatible merged groups and conflicting components with original record indices and identifier sets; null when not applicable |
+| `cache` | `enabled_for_run`, `storage_failed`, and `operations[]` with `event_id`, `namespace`, hashed `key`, `action`, `outcome`, measured `duration_seconds`, original `created_at` and safe `error_type` |
+| `degradation` | `active` and events with `kind`, `source`, `operation_id`, fixed `reason`, optional original `fetched_at/age_seconds` |
+| `metrics.cache` | Counters per namespace keyed by action/outcome, measured lookup/write/clear totals, `stale_entries_used`, `avoided` counts, and always-null `estimated_saved_duration_seconds` |
+| HTTP trace additions | `logical_operation_id`, `retryable`, `retry_decision`, parsed `retry_after_seconds`, `retry_after_invalid`, measured `retry_wait_duration_seconds`, `validation_error_type`; source-only retry fields are null for Ollama |
+
+Lookup outcomes are `hit`, `miss`, `expired`, `invalid`, `bypassed`, or
+`unavailable`. Data origins are `network`, `cache_fresh`, `cache_stale`, or null
+when no usable data were acquired. A successful empty search sets `outcome: empty`.
+Normal full-text unavailability is distinct from `error_or_interruption`.
+Data age is not publication age or database update age. Newly validated network
+data start at age zero; hits preserve the retrieval timestamp.
+
+To keep instrumentation small, cache initialization is included in the first
+lookup/write duration; decoded-content validation is included in the enclosing
+acquisition or retrieval operation rather than a separate synthetic timer.
+Detailed stage, cache, HTTP and retry durations overlap their parent timers.
+`query_embeddings_calculated` counts actual query encode calls, including any
+recomputation. No embedding or source body is duplicated in metric records.
+
+The loaded transformer's available immutable revision is checked against the
+pinned identity before reuse of partial data. An unresolved branch alias is not
+re-read after loading and assumed to identify the loaded weights: only the
+loaded model's revision may establish the previously unknown identity. Cached
+vectors must be finite normalized float32 one-dimensional arrays. Incompatible
+cached shapes trigger recomputation, including an inconsistent fully populated
+cache. These checks do not replace real validation against installed models.
 
 ### Bounded source requests and documentary decisions
 

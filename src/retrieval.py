@@ -26,7 +26,8 @@ def embedding_identity():
             "encoding": {"version": 1, "max_seq_length": 512, "normalize_embeddings": True,
                          "convert_to_numpy": True, "dtype": "float32", "prefixes": ["passage: ", "query: "],
                          "sentence_transformers": version("sentence-transformers"),
-                         "transformers": version("transformers")}}
+                         "transformers": version("transformers"), "torch": version("torch"),
+                         "tokenizers": version("tokenizers")}}
 
 
 def load_encoder(identity, metrics):
@@ -40,17 +41,34 @@ def load_encoder(identity, metrics):
         return encoder
 
 
+def loaded_revision(encoder):
+    """Inspect the loaded transformer, not a mutable local branch reference."""
+    try:
+        revision = encoder._first_module().auto_model.config._commit_hash
+    except (AttributeError, KeyError, IndexError):
+        return None
+    return revision if isinstance(revision, str) and revision else None
+
+
 def vector_payload(vector):
     stream = io.BytesIO()
     np.save(stream, vector, allow_pickle=False)
     return stream.getvalue()
 
 
-def decode_vector(payload):
-    vector = np.load(io.BytesIO(payload), allow_pickle=False)
-    if vector.ndim != 1 or vector.size == 0 or vector.dtype != np.float32 or not np.isfinite(vector).all():
+def validate_vector(vector):
+    if (vector.ndim != 1 or vector.size == 0 or vector.dtype != np.float32 or not np.isfinite(vector).all()
+            or not np.isclose(np.linalg.norm(vector), 1.0, atol=0.005)):
         raise ValueError("Invalid embedding vector")
     return vector
+
+
+def decode_vector(payload):
+    vector = np.load(io.BytesIO(payload), allow_pickle=False)
+    if not isinstance(vector, np.ndarray):
+        vector.close()
+        raise ValueError("Expected an uncompressed numeric vector")
+    return validate_vector(vector)
 
 
 @dataclass
@@ -125,22 +143,26 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
                 try:
                     vectors[text] = decode_vector(entry.payload)
                 except (ValueError, TypeError, OSError, EOFError):
+                    cache.reject_read(namespace(text), descriptor(text))
                     logger.warning("event=invalid_embedding key=%s", cache_key(descriptor(text)))
     reused = set(vectors)
     if len({vector.shape for vector in vectors.values()}) > 1:
         vectors.clear()
         reused.clear()
     missing = [text for text in keys if text not in vectors]
+    calculated_queries = 0
     if missing:
         model = model if model is not None else load_encoder(identity, metrics)
-        # With a pinned revision the loader cannot silently switch model identity.
-        # An initially unresolved snapshot is checked only after loading; no unknown
-        # vectors were reused and only the now-resolved identity may be persisted.
-        if cache is not None and identity and not identity["revision"]:
-            identity = embedding_identity()
-            metrics.embedding_identity = identity
+        if identity:
+            actual_revision = loaded_revision(model)
+            if actual_revision and identity["revision"] and actual_revision != identity["revision"]:
+                raise ValueError("Loaded encoder does not match the requested immutable revision")
+            if actual_revision and not identity["revision"]:
+                identity = {**identity, "revision": actual_revision}
+                metrics.embedding_identity = identity
 
         def compute(items):
+            nonlocal calculated_queries
             passages_missing = [text for text in items if text != query_text]
             if passages_missing:
                 with metrics.stage("passage_embeddings", sample_memory=True):
@@ -153,6 +175,7 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
                 with metrics.stage("query_embedding", sample_memory=True):
                     vectors[query_text] = np.asarray(model.encode(query_text, normalize_embeddings=True,
                                                                  convert_to_numpy=True), dtype=np.float32)
+                calculated_queries += 1
             return len(passages_missing)
 
         calculated = compute(missing)
@@ -162,8 +185,7 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
             reused.clear()
             calculated += compute(keys)
         for vector in vectors.values():
-            if vector.ndim != 1 or vector.size == 0 or not np.isfinite(vector).all():
-                raise ValueError("Invalid calculated embedding")
+            validate_vector(vector)
         if len({v.shape for v in vectors.values()}) != 1:
             raise ValueError("Incompatible embedding dimensions")
         if cache is not None and identity and identity["revision"]:
@@ -180,6 +202,7 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
     if metrics.statistics["documentary"] is not None:
         metrics.statistics["documentary"].update(passages_vectorized=calculated,
             passage_embeddings_reused=sum(text in reused for text in texts),
+            query_embeddings_calculated=calculated_queries,
             query_embeddings_reused=int(query_text in reused))
     embeddings = np.stack([vectors[text] for text in texts])
     query = vectors[query_text]

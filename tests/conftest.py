@@ -17,6 +17,9 @@ def offline_measurements(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
+    def unexpected_model(*args, **kwargs):
+        raise AssertionError("Unexpected real encoder loading in an offline test")
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=unexpected_model))
     import retrieval
     monkeypatch.setattr(retrieval, "embedding_identity", lambda: {
         "name": retrieval.EMBEDDING_MODEL, "revision": "offline-test-revision", "encoding": {"version": 1}})

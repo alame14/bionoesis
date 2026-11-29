@@ -47,6 +47,9 @@ def retrieve_passages(question: str, protein: str, limit: int = 10,
     if stats is not None:
         stats["passages_created"] = len(passages)
         stats["passages_vectorized"] = 0
+        stats["passage_embeddings_reused"] = 0
+        stats["query_embeddings_calculated"] = 0
+        stats["query_embeddings_reused"] = 0
         stats["passages_semantically_selected"] = 0
     logger.info("Created %s passages (up to 500 characters each).", len(passages))
     if not passages:

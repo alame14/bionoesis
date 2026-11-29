@@ -26,6 +26,18 @@ def utc_timestamp():
     return datetime.now(timezone.utc).isoformat()
 
 
+def safe_request_description(source, endpoint, parameters):
+    """Share the same endpoint/parameter privacy boundary across HTTP and cache traces."""
+    parts = urlsplit(endpoint)
+    endpoint = urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, "", ""))
+    allowed = {"Europe PMC": {"query", "format", "resultType", "pageSize"},
+               "UniProt": {"query", "format", "size"},
+               "Ollama": {"model", "stream", "think", "num_predict"}}[source]
+    parameters = ({key: value for key, value in parameters.items() if key in allowed}
+                  if parameters is not None else None)
+    return endpoint, parameters
+
+
 class RunMetrics:
     """Retain measurements, not evidence or request/response payloads."""
 
@@ -64,6 +76,7 @@ class RunMetrics:
             action = event["action"]
             durations[action] = (durations[action] or 0.0) + event["duration_seconds"]
         return {"counters": counters, "durations_seconds": durations,
+                "stale_entries_used": sum(operation["stale"] for operation in self.retrieval_operations),
                 "avoided": dict(self.avoided), "estimated_saved_duration_seconds": None}
 
     @contextmanager
@@ -120,20 +133,15 @@ class RunMetrics:
         its result is returned and the response is closed even on interruption.
         Consumption failures retain the received HTTP status and their error type.
         """
-        parts = urlsplit(endpoint)
-        endpoint = urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, "", ""))
-        allowed = {"Europe PMC": {"query", "format", "resultType", "pageSize"},
-                   "UniProt": {"query", "format", "size"},
-                   "Ollama": {"model", "stream", "think", "num_predict"}}[source]
-        parameters = ({key: value for key, value in parameters.items() if key in allowed}
-                      if parameters is not None else None)
+        endpoint, parameters = safe_request_description(source, endpoint, parameters)
         request_id = f"r{len(self.external_requests) + 1}"
         record = {"request_id": request_id, "source": source, "operation": operation,
                   "method": method, "endpoint": endpoint, "parameters": parameters,
                   "attempt": attempt, "started_at": utc_timestamp(), "duration_seconds": None,
                    "status_code": None, "error_type": None, "result_count": None}
         record.update(logical_operation_id=None, retryable=None, retry_decision=None,
-                      retry_after_seconds=None, retry_wait_duration_seconds=None, validation_error_type=None)
+                      retry_after_seconds=None, retry_after_invalid=None,
+                      retry_wait_duration_seconds=None, validation_error_type=None)
         self.external_requests.append(record)
         request_logger = logging.getLogger("bionoesis." + {"Europe PMC": "europe_pmc", "UniProt": "uniprot", "Ollama": "llm"}[source])
         request_logger.info("event=request_started request_id=%s source=%s operation=%s attempt=%s",

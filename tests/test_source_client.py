@@ -72,7 +72,10 @@ def test_retry_after_is_respected(monkeypatch, header, expected):
 
 
 def test_retry_after_date_and_cap_never_retry_early(monkeypatch):
-    date = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=60))
+    from types import SimpleNamespace
+    fixed = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(source_client, "datetime", SimpleNamespace(now=lambda timezone: fixed))
+    date = format_datetime(fixed + timedelta(seconds=60))
     get, sleep = Mock(return_value=transport_reply(503, date)), Mock()
     monkeypatch.setattr(source_client.requests, "get", get)
     monkeypatch.setattr(source_client.time, "sleep", sleep)
@@ -82,6 +85,14 @@ def test_retry_after_date_and_cap_never_retry_early(monkeypatch):
     assert get.call_count == 1
     sleep.assert_not_called()
     assert metrics.external_requests[0]["retry_decision"] == "retry_after_exceeds_cap"
+
+
+def test_retry_after_http_date_is_deterministic(monkeypatch):
+    from types import SimpleNamespace
+    fixed = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(source_client, "datetime", SimpleNamespace(now=lambda timezone: fixed))
+    assert source_client.retry_after(format_datetime(fixed + timedelta(seconds=5))) == 5
+    assert source_client.retry_after(format_datetime(fixed - timedelta(seconds=5))) == 0
 
 
 def test_interruption_during_retry_sleep_stops_immediately(monkeypatch):
@@ -110,6 +121,7 @@ def test_stale_requires_explicit_permission_and_preserves_date(tmp_path, monkeyp
         assert operation["data_origin"] == "cache_stale" and operation["fetched_at"] == date
         assert operation["age_seconds"] >= 8 * 86400
         assert metrics.degradations[-1]["kind"] == "stale_cache"
+        assert metrics.cache_summary()["stale_entries_used"] == 1
     else:
         with pytest.raises(requests.Timeout):
             acquire(*args, fetch, validated, cache=cache, metrics=metrics)
@@ -135,6 +147,19 @@ def test_stale_never_masks_permanent_invalid_or_interrupted_acquisition(tmp_path
         expected = KeyboardInterrupt
     with pytest.raises(expected):
         acquire(*args, cache=cache)
+    cache.close()
+
+
+def test_logical_traces_and_cache_descriptors_keep_http_privacy_boundary(tmp_path):
+    metrics = RunMetrics()
+    cache = LocalCache(CacheConfig(tmp_path), metrics)
+    acquire("UniProt", "protein_search", "https://user:password@example.org/search?token=secret", {
+        "query": "functional", "api_key": "credential"}, lambda: reply({"results": []}), validated,
+        cache=cache, metrics=metrics)
+    assert metrics.retrieval_operations[0]["endpoint"] == "https://example.org/search"
+    descriptor = cache.connection.execute("SELECT descriptor FROM entries").fetchone()[0]
+    for secret in ("password", "secret", "credential"):
+        assert secret not in descriptor and secret not in str(metrics.retrieval_operations)
     cache.close()
 
 

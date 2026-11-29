@@ -66,6 +66,8 @@ def retrieve_documents(
     stats = {"documents_retrieved": 0, "documents_skipped_no_text": 0,
              "abstract_documents": 0, "full_text_documents": 0, "document_characters": 0,
              "passages_created": None, "passages_vectorized": None,
+             "passage_embeddings_reused": None, "query_embeddings_calculated": None,
+             "query_embeddings_reused": None,
              "passages_semantically_selected": None}
     metrics.statistics["documentary"] = stats
     # Keep the protein mandatory; English scientific terms can be supplied

@@ -166,6 +166,18 @@ def test_retrieve_passages_delegates_encoder_loading_until_cache_lookup(monkeypa
     assert search.call_args.kwargs["cache"] is None
 
 
+def test_hybrid_context_can_be_prepared_without_generation(monkeypatch):
+    resolved = protein()
+    monkeypatch.setattr(hybrid, "retrieve_protein", Mock(return_value=resolved))
+    monkeypatch.setattr(hybrid, "retrieve_passages", Mock(return_value=passages()))
+    generation = Mock(side_effect=AssertionError("generation forbidden"))
+    monkeypatch.setattr(hybrid, "generate_answer", generation)
+    context = hybrid.retrieve_hybrid_context("Role?", "ANXA2")
+    assert context.protein.accession == resolved.accession
+    assert context.passages and context.embeddings_used
+    generation.assert_not_called()
+
+
 @pytest.mark.parametrize("mode", ["direct", "document", "graph", "hybrid"])
 def test_cli_pipeline_duration_for_every_mode(monkeypatch, capsys, mode):
     import direct

@@ -13,7 +13,7 @@ from xml.etree.ElementTree import ParseError
 import requests
 
 from cache import cache_key, timestamp
-from instrumentation import RunMetrics
+from instrumentation import RunMetrics, safe_request_description
 from logging_config import LoggingFailure
 logger = logging.getLogger("bionoesis.source_client")
 RETRY_STATUSES = (429, 500, 502, 503, 504)
@@ -63,7 +63,11 @@ def request_source(source, operation, endpoint, params, timeout, metrics, stage)
         status = trace["status_code"]
         temporary = transport_error is not None or status in RETRY_STATUSES
         trace["retryable"] = temporary
-        trace["retry_after_seconds"] = retry_after(response.headers.get("Retry-After")) if response is not None and temporary else None
+        header = response.headers.get("Retry-After") if response is not None and temporary else None
+        trace["retry_after_seconds"] = retry_after(header)
+        trace["retry_after_invalid"] = isinstance(header, str) and trace["retry_after_seconds"] is None
+        if trace["retry_after_invalid"]:
+            logger.warning("event=retry_after_invalid source=%s attempt=%s", source, attempt)
         trace["retry_wait_duration_seconds"] = 0.0
         if not temporary:
             trace["retry_decision"] = "success" if status is None or status < 400 else "stop_permanent"
@@ -93,6 +97,7 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
     """Cache only validated source payloads; retain an operation even on a cache hit."""
     metrics = metrics or RunMetrics()
     start = time.perf_counter()
+    endpoint, params = safe_request_description(source, endpoint, params)
     descriptor = {"version": 1, "source": source, "method": "GET", "endpoint": endpoint,
                   "parameters": params, "format": "xml" if xml else "json"}
     namespace = ("uniprot_response" if source == "UniProt" else
@@ -120,6 +125,7 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
                 value = decode(entry.payload)
             except (ValueError, TypeError, KeyError, AttributeError, IndexError, ParseError):
                 record["cache_lookup"] = "invalid"
+                cache.reject_read(namespace, descriptor)
             else:
                 record.update(data_origin="cache_fresh", fetched_at=entry.created_at,
                               age_seconds=entry.age_seconds, content_sha256=hashlib.sha256(entry.payload).hexdigest(),
@@ -139,6 +145,8 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
                     try:
                         value = decode(entry.payload)
                     except (ValueError, TypeError, KeyError, AttributeError, IndexError, ParseError):
+                        record["cache_lookup"] = "invalid"
+                        cache.reject_read(namespace, descriptor)
                         raise error from None
                     record.update(data_origin="cache_stale", fetched_at=entry.created_at,
                                   age_seconds=entry.age_seconds, stale=True, outcome="success",
@@ -169,7 +177,7 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
                 cache.put(namespace, descriptor, payload, fetched_at)
             return value, record
         except (ValueError, TypeError, KeyError, ParseError) as error:
-            if len(metrics.external_requests) > before:
+            if len(metrics.external_requests) > before and metrics.external_requests[-1]["status_code"] == 200:
                 metrics.external_requests[-1]["validation_error_type"] = type(error).__name__
             raise
         finally:
@@ -189,6 +197,8 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
                     if not pending_error:
                         raise
     finally:
+        if record["outcome"] is None:
+            record["outcome"] = "error_or_interruption"
         record["duration_seconds"] = time.perf_counter() - start
         pending_error = sys.exc_info()[0] is not None
         try:

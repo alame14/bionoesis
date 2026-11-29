@@ -251,7 +251,8 @@ def setup_complete_pipeline(monkeypatch, empty=False, oversized_document=False):
 
 
 @pytest.mark.parametrize("mode", ["document", "graph", "hybrid"])
-def test_cold_and_warm_cli_use_real_components_without_reloading(monkeypatch, tmp_path, mode):
+@pytest.mark.parametrize("stream", [False, True])
+def test_cold_and_warm_cli_use_real_components_without_reloading(monkeypatch, tmp_path, mode, stream):
     post, factory = setup_complete_pipeline(monkeypatch)
     get = Mock(wraps=main.requests.get)
     monkeypatch.setattr(main.requests, "get", get)
@@ -259,7 +260,7 @@ def test_cold_and_warm_cli_use_real_components_without_reloading(monkeypatch, tm
     for index in range(2):
         path = tmp_path / f"run-{index}.json"
         monkeypatch.setattr(sys, "argv", ["main.py", "--mode", mode, "--protein", "ANXA2",
-            "--question", "Role?", "--abstracts-only", "--stream", "--export", str(path)])
+            "--question", "Role?", "--abstracts-only", "--export", str(path), *(["--stream"] if stream else [])])
         main.main()
         exports.append(json.loads(path.read_text()))
     assert exports[0]["context"] == exports[1]["context"]
@@ -276,6 +277,43 @@ def test_cold_and_warm_cli_use_real_components_without_reloading(monkeypatch, tm
         assert exports[1]["retrieval"]["statistics"]["documentary"]["passages_vectorized"] == 0
         assert exports[1]["metrics"]["cache"]["avoided"]["embedding_model_loads"] == 1
     assert post.call_count == 2
+
+
+@pytest.mark.parametrize("mode", BASELINE)
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("cache_flag", ["--no-cache", "--refresh-cache"])
+def test_cache_flags_preserve_stream_inspection_and_exports(monkeypatch, tmp_path, capsys, mode, stream, cache_flag):
+    post, factory = setup_complete_pipeline(monkeypatch)
+    path, log, directory = tmp_path / "result.json", tmp_path / "result.log", tmp_path / "cache"
+    monkeypatch.setattr(sys, "argv", ["main.py", "--mode", mode, "--protein", "ANXA2", "--question", "Role?",
+        "--abstracts-only", "--show-context", "--export", str(path), "--log-file", str(log),
+        "--cache-dir", str(directory), cache_flag, *(["--stream"] if stream else [])])
+    main.main()
+    data = json.loads(path.read_text())
+    assert data["schema_version"] == "1.3" and data["status"] == "completed"
+    assert data["configuration"]["generation"]["stream"] is stream
+    assert data["answer"] == "Answer" and data["prompt"] == post.call_args.kwargs["json"]["prompt"]
+    assert "Context inspection" in capsys.readouterr().out
+    if cache_flag == "--no-cache" or mode == "direct":
+        assert not directory.exists()
+    if mode in ("document", "hybrid"):
+        factory.assert_called_once()
+
+
+def test_storage_failure_is_visible_without_losing_valid_live_answer(monkeypatch, tmp_path):
+    from cache import LocalCache
+    post, _ = setup_complete_pipeline(monkeypatch)
+    monkeypatch.setattr(LocalCache, "open", Mock(side_effect=PermissionError("private detail")))
+    path = tmp_path / "run.json"
+    monkeypatch.setattr(sys, "argv", ["main.py", "--mode", "hybrid", "--protein", "ANXA2",
+        "--question", "Role?", "--abstracts-only", "--export", str(path)])
+    main.main()
+    data = json.loads(path.read_text())
+    assert data["status"] == "completed" and data["answer"] == "Answer"
+    assert data["cache"]["storage_failed"] and not data["cache"]["enabled_for_run"]
+    assert data["degradation"]["events"][0]["kind"] == "cache_unavailable"
+    assert "private detail" not in path.read_text()
+    post.assert_called_once()
 
 
 @pytest.mark.parametrize("mode,failed_source", [("document", "Europe PMC"), ("graph", "UniProt"),

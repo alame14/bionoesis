@@ -177,6 +177,16 @@ class LocalCache:
             return
         self.event(namespace, key, "write", "written", start, created_at)
 
+    def reject_read(self, namespace, descriptor):
+        """Correct a storage hit whose decoded content failed caller validation."""
+        key = cache_key(descriptor)
+        if self.metrics is not None:
+            for event in reversed(self.metrics.cache_operations):
+                if event["namespace"] == namespace and event["key"] == key and event["action"] == "lookup":
+                    event["outcome"] = "invalid"
+                    break
+        logger.warning("event=cache_entry_invalid namespace=%s key=%s", namespace, key)
+
     def clear(self):
         """Delete our rows only; never unlink databases, directories, or neighbors."""
         start = time.perf_counter()

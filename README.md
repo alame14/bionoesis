@@ -6,6 +6,9 @@ BioNoesis is an exploratory research prototype for question answering about huma
 It combines scientific literature from Europe PMC, structured biological knowledge from UniProt, semantic retrieval, and local language model inference.
 The project aims to investigate how different retrieval strategies influence answer quality, source grounding, and computational efficiency.
 
+The v0.1.1 candidate is prepared locally. Automated technical validation does not
+replace the pending live-source campaign or human publication approval.
+
 ## Available modes
 
 | Mode | Evidence used |
@@ -38,6 +41,13 @@ on Linux without a dedicated GPU. The generation model used approximately
 2.7 GB of disk space.
 
 Minimum hardware requirements have not yet been established.
+
+Earlier local runs on an approximately 12 GB machine without swap encountered
+OOM termination. Run sequentially, close unnecessary applications and check
+available RAM before loading models. Around 6.3 GiB available preceded a successful
+hybrid run, but is not a guaranteed safe minimum. Python/encoder and Ollama memory
+can coexist during generation. Warm vector reuse avoids encoder loading when
+complete; it does not eliminate generation memory pressure or guarantee safety.
 
 ## Installation
 
@@ -95,7 +105,7 @@ reachable and that the exact requested model name is installed. It does not pull
 generation models automatically. Generation is non-streaming by default, with
 `think: false`. Use `--stream` for progressive output.
 
-`document` and `hybrid` automatically download
+When uncached vectors need to be computed, `document` and `hybrid` can download
 [`intfloat/multilingual-e5-small`](https://huggingface.co/intfloat/multilingual-e5-small)
 from Hugging Face on first use unless it is already cached. Embedding computation
 is local. `direct` and `graph` do not load the embedding model. Model files are
@@ -176,6 +186,8 @@ the encoder. `--no-cache`, `--refresh-cache` and standalone `--clear-cache` are
 mutually exclusive. `--allow-stale-cache` cannot be combined with any of these
 three flags. Storage failures are reported and ordinary retrieval continues
 without persistence; clearing a foreign or incompatible database is refused.
+For incompatible/corrupt storage, select a new `--cache-dir` or arrange a manual
+backup/replacement; the application never deletes unrelated files to recover.
 
 Both sources retry temporary connection/timeouts and HTTP 429/500/502/503/504 up
 to three total attempts, waiting one then two seconds. Applicable `Retry-After`
@@ -295,7 +307,10 @@ mode, applicable execution configuration, requested/reported generation models,
 embedding model usage, selected evidence, references, exact context, final prompt
 (including the language instruction), answer, detailed metrics, intermediate retrieval
 statistics, and explicit HTTP attempts. Existing schema `1.0`/`1.1` fields are
-retained. `configuration.generation.stream` now records the actual requested mode;
+retained, together with schema `1.2` streaming fields. Schema `1.3` adds source
+operations, original retrieval dates/data age, cache events/counts/measured times,
+retry decisions/waits, publication identifiers and explicit degradation.
+`configuration.generation.stream` records the actual requested mode;
 `metrics.generation.time_to_first_token_seconds` and
 `metrics.time_to_first_response_seconds` are additive, with `null` for unavailable
 measurements. Without generation, `metrics.generation` itself remains `null`.
@@ -318,7 +333,7 @@ The conventional `experiments/` directory is ignored by Git. Arbitrary export
 paths are **not** automatically ignored: use this directory or a location outside
 the repository. Exports contain questions, answers, and retrieved evidence; treat
 them as potentially sensitive and respect publication reuse terms. See the
-[architecture guide](docs/ARCHITECTURE.md#experiment-export-schema-12) for the format.
+[architecture guide](docs/ARCHITECTURE.md#experiment-export-schema-13) for the format.
 
 ### Instrumentation and technical logs
 
@@ -394,6 +409,11 @@ Ollama nor network access or model downloads. Dependency installation still need
 network access unless packages are available locally. They verify software behavior,
 not scientific answer quality or live-service availability.
 
+At v0.1.1 candidate preparation, 375 offline tests passed. They cover components
+and CLI integration with simulated HTTP/encoders/generation, not live end-to-end
+validation. Dependencies were checked in the existing development environment;
+a fresh installation and live full-text/model campaign remain separate checks.
+
 ## Current limitations
 
 BioNoesis is an early-stage research prototype.
@@ -404,6 +424,12 @@ BioNoesis is an early-stage research prototype.
 - Live full-text retrieval has not yet been validated.
 - Experimental evaluation is limited to an initial exploratory comparison.
 - External data sources and model revisions may affect reproducibility.
+- The application cache has no size limit, automatic eviction, or secure-erasure
+  guarantee. Expired entries persist until explicit clearing.
+- Warm embedding reuse checks the locally identifiable immutable revision, not
+  whether a newer remote revision exists. Unknown revisions are not reused.
+- SQLite failures fall back to live acquisition, not guaranteed offline operation.
+- Cold/warm timings are exploratory observations, not controlled speedup measures.
 
 See [Exploratory experiments](docs/EXPERIMENTS.md) for detailed observations
 and experimental limitations.
