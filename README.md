@@ -92,7 +92,8 @@ ollama list
 
 BioNoesis connects to `http://localhost:11434`. The CLI checks that Ollama is
 reachable and that the exact requested model name is installed. It does not pull
-generation models automatically. Generation is non-streaming, with `think: false`.
+generation models automatically. Generation is non-streaming by default, with
+`think: false`. Use `--stream` for progressive output.
 
 `document` and `hybrid` automatically download
 [`intfloat/multilingual-e5-small`](https://huggingface.co/intfloat/multilingual-e5-small)
@@ -145,6 +146,7 @@ results. See [Exploratory experiments](docs/EXPERIMENTS.md) for the initial comp
 | `--language` | `auto` | Answer language: `auto`, `en`, or `fr` |
 | `--timeout` | `300` | Ollama generation request timeout, seconds |
 | `--max-tokens` | `1024` | Maximum output tokens (`options.num_predict`) |
+| `--stream` | Disabled | Display response fragments as Ollama generates them |
 | `--document-timeout` | `60` | Timeout per Europe PMC request, seconds |
 | `--uniprot-timeout` | `60` | Timeout per UniProt request, seconds |
 | `--limit` | `10` | Maximum Europe PMC search records |
@@ -194,6 +196,40 @@ source request has failed.
 See the [architecture guide](docs/ARCHITECTURE.md) for detailed error handling
 and retrieval behavior.
 
+### Streaming generation
+
+```bash
+python src/main.py --mode direct --language en --protein ANXA2 \
+  --question "What is the role of ANXA2 in fibrinolysis?" --stream
+```
+
+`--stream` works in all four modes and can be combined with `--show-context`,
+`--export`, and logging options. Only generation is streamed; evidence retrieval
+still finishes first. Context inspection remains after generation. Response text
+is displayed once, preserving fragment whitespace, and the complete reconstructed
+answer remains available for export with the final Ollama metrics.
+
+Client time to first token (TTFT) is an **approximation**: time from launching the
+generation HTTP request to decoding the first nonempty response fragment. A fragment
+may contain several tokens; spaces and newlines count as nonempty text. Pipeline
+time to first response starts at the existing pipeline boundary, after Ollama
+preflight. Both use `time.perf_counter()` and exclude the first fragment's callback
+and logging overhead. They include transport, buffering, and JSON decoding, not
+just model computation. Non-streaming, skipped generation, and completed streams
+without response text have unavailable initial latencies. Empty completed answers
+produce a warning. Streaming does not guarantee faster total generation.
+
+Invalid JSON/events, in-stream Ollama errors (including after HTTP 200), and a
+stream ending without `done: true` stop the run with an error. Ctrl+C closes the
+response and exits 130. Previously displayed text can remain on the terminal, but
+no partial result or experiment JSON is saved. Closing the client connection does
+**not establish whether Ollama stops computation**; that behavior requires manual
+observation with the installed server version. Technical logs stay on stderr and
+may visually interleave with streamed stdout in a shared terminal.
+
+Requests timeouts govern connection/read inactivity, not an overall generation
+deadline. This distinction matters for a long stream that keeps producing data.
+
 ### Context inspection and experiment export
 
 Both options work independently or together in all four modes:
@@ -215,12 +251,16 @@ labels, references, available similarity scores, and the exact evidence context.
 Structured annotations have no similarity score. Direct mode explicitly reports
 that no external knowledge is used.
 
-JSON schema `1.1` records a UUID4 experiment identifier, the UTC start timestamp, question, input/resolved protein,
+JSON schema `1.2` records a UUID4 experiment identifier, the UTC start timestamp, question, input/resolved protein,
 mode, applicable execution configuration, requested/reported generation models,
 embedding model usage, selected evidence, references, exact context, final prompt
 (including the language instruction), answer, detailed metrics, intermediate retrieval
-statistics, and explicit HTTP attempts. Existing schema `1.0` fields retain their
-meaning; new fields are additive. Scores retain
+statistics, and explicit HTTP attempts. Existing schema `1.0`/`1.1` fields are
+retained. `configuration.generation.stream` now records the actual requested mode;
+`metrics.generation.time_to_first_token_seconds` and
+`metrics.time_to_first_response_seconds` are additive, with `null` for unavailable
+measurements. Without generation, `metrics.generation` itself remains `null`.
+Scores retain
 their original precision. Labels match the prompt: `1`, `2`, etc. for document or
 graph, and `D1`/`G1`, etc. for hybrid. References are retained per selected item,
 even when several passages come from the same publication. Full documents and
@@ -239,7 +279,7 @@ The conventional `experiments/` directory is ignored by Git. Arbitrary export
 paths are **not** automatically ignored: use this directory or a location outside
 the repository. Exports contain questions, answers, and retrieved evidence; treat
 them as potentially sensitive and respect publication reuse terms. See the
-[architecture guide](docs/ARCHITECTURE.md#experiment-export-schema-11) for the format.
+[architecture guide](docs/ARCHITECTURE.md#experiment-export-schema-12) for the format.
 
 ### Instrumentation and technical logs
 
@@ -267,6 +307,11 @@ Third-party library output is not managed by this application logger.
 Application durations are inclusive: **do not sum nested stages**. Pipeline time
 still excludes the preliminary Ollama check, final display, and export. Ollama's
 internal durations are distinct from the client-side generation call.
+In streaming mode, synchronous display callbacks are included in pipeline and
+generation-call time. The generation HTTP trace covers response consumption in
+both modes, including decoding, callbacks when applicable, and response closure;
+it is not limited to streaming response headers. Its errors retain any HTTP status
+already received. No log event is emitted for each response fragment.
 
 Memory is sampled with `psutil` at stage boundaries, not continuously. RSS refers
 only to the current Python process; system memory/swap include other applications.

@@ -47,6 +47,8 @@ def setup_run(monkeypatch, evidence):
         "model": "reported-model", "response": "Answer", "total_duration": 2_000_000_000,
         "eval_count": 4, "eval_duration": 500_000_000, "done_reason": "length"})))
     monkeypatch.setattr(llm.requests, "post", post)
+    post.return_value.iter_lines.return_value = [json.dumps({
+        **post.return_value.json.return_value, "done": True}).encode("utf-8")]
     return post
 
 
@@ -60,11 +62,14 @@ BASELINE = {
 
 
 @pytest.mark.parametrize("mode", BASELINE)
+@pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("show,export", [(False, False), (True, False), (False, True), (True, True)])
-def test_modes_and_options(monkeypatch, capsys, tmp_path, evidence, mode, show, export):
+def test_modes_and_options(monkeypatch, capsys, tmp_path, evidence, mode, show, export, stream):
     post = setup_run(monkeypatch, evidence)
     path = tmp_path / "experiment.json"
     argv = ["main.py", "--mode", mode, "--protein", "ANXA2", "--question", "Role?"]
+    if stream:
+        argv += ["--stream"]
     if show:
         argv += ["--show-context"]
     if export:
@@ -74,13 +79,17 @@ def test_modes_and_options(monkeypatch, capsys, tmp_path, evidence, mode, show, 
     output = capsys.readouterr()
     assert ("Context inspection" in output.out) == show
     assert "Answer" in output.out and "Generation metrics" in output.out
+    assert output.out.count("\nAnswer\n") == 1
+    if stream and show:
+        assert output.out.index("\nAnswer\n") < output.out.index("Context inspection")
     assert "token limit" in output.err
     payload = post.call_args.kwargs["json"]
     prefix = llm.language_instruction("auto") + "\n\n"
     assert payload["prompt"].startswith(prefix)
     assert hashlib.sha256(payload["prompt"][len(prefix):].encode()).hexdigest() == BASELINE[mode]
     assert payload == {"model": llm.DEFAULT_MODEL, "prompt": payload["prompt"],
-                       "stream": False, "think": False, "options": {"num_predict": 1024}}
+                       "stream": stream, "think": False, "options": {"num_predict": 1024}}
+    assert post.call_args.kwargs["stream"] is stream
     assert post.call_args.kwargs["timeout"] == 300
     assert post.call_count == 1
     assert path.exists() == export
@@ -88,7 +97,10 @@ def test_modes_and_options(monkeypatch, capsys, tmp_path, evidence, mode, show, 
         return
     data = json.loads(path.read_text())
     assert data["prompt"] == payload["prompt"]
-    assert data["status"] == "completed" and data["schema_version"] == "1.1"
+    assert data["status"] == "completed" and data["schema_version"] == "1.2"
+    assert data["configuration"]["generation"]["stream"] is stream
+    assert (data["metrics"]["generation"]["time_to_first_token_seconds"] is not None) == stream
+    assert (data["metrics"]["time_to_first_response_seconds"] is not None) == stream
     assert datetime.fromisoformat(data["timestamp"]).utcoffset().total_seconds() == 0
     assert data["models"]["generation"]["reported"] == "reported-model"
     assert data["metrics"]["generation"]["tokens_per_second"] == 8
@@ -114,19 +126,24 @@ def test_modes_and_options(monkeypatch, capsys, tmp_path, evidence, mode, show, 
 
 
 @pytest.mark.parametrize("mode", ["document", "graph", "hybrid"])
-def test_no_evidence_export(monkeypatch, tmp_path, capsys, mode):
+@pytest.mark.parametrize("stream", [False, True])
+def test_no_evidence_export(monkeypatch, tmp_path, capsys, mode, stream):
     protein = Protein("P07355", "Annexin A2", "ANXA2", "Homo sapiens", True, [])
     post = setup_run(monkeypatch, (protein, []))
     path = tmp_path / "empty.json"
     monkeypatch.setattr(sys, "argv", ["main.py", "--mode", mode, "--protein", "ANXA2",
-                                      "--question", "Role?", "--show-context", "--export", str(path)])
+                                      "--question", "Role?", "--show-context", "--export", str(path),
+                                      *(["--stream"] if stream else [])])
     main.main()
     data = json.loads(path.read_text())
     assert data["status"] == "no_evidence"
     assert data["prompt"] is data["context"] is data["answer"] is None
     assert data["metrics"]["generation"] is None
+    assert data["metrics"]["time_to_first_response_seconds"] is None
+    assert data["configuration"]["generation"]["stream"] is stream
     post.assert_not_called()
-    assert "No context used" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "No context used" in output and "Answer (streaming)" not in output
 
 
 def test_hybrid_embeddings_used_when_all_passages_omitted(monkeypatch, tmp_path, evidence):
@@ -224,6 +241,8 @@ def setup_complete_pipeline(monkeypatch, empty=False, oversized_document=False):
         "load_duration": 100_000_000, "prompt_eval_duration": 200_000_000,
         "prompt_eval_count": 30, "eval_count": 4, "eval_duration": 500_000_000})))
     monkeypatch.setattr(llm.requests, "post", post)
+    post.return_value.iter_lines.return_value = [json.dumps({
+        **post.return_value.json.return_value, "done": True}).encode("utf-8")]
     encoder = Mock()
     encoder.encode.side_effect = [np.array([[1., 0.]]), np.array([1., 0.])]
     factory = Mock(return_value=encoder)
@@ -233,13 +252,14 @@ def setup_complete_pipeline(monkeypatch, empty=False, oversized_document=False):
 
 @pytest.mark.parametrize("mode", BASELINE)
 @pytest.mark.parametrize("level", ["DEBUG", "INFO", "ERROR"])
-def test_full_pipeline_observability(monkeypatch, tmp_path, capsys, mode, level):
+@pytest.mark.parametrize("stream", [False, True])
+def test_full_pipeline_observability(monkeypatch, tmp_path, capsys, mode, level, stream):
     post, encoder_factory = setup_complete_pipeline(monkeypatch)
     path = tmp_path / "run.json"
     log = tmp_path / "run.log"
     monkeypatch.setattr(sys, "argv", ["main.py", "--mode", mode, "--protein", "ANXA2",
         "--question", "Private biological question", "--abstracts-only", "--export", str(path),
-        "--log-file", str(log), "--log-level", level])
+        "--log-file", str(log), "--log-level", level, *(["--stream"] if stream else [])])
     main.main()
     data = json.loads(path.read_text())
     output = capsys.readouterr()
@@ -250,6 +270,8 @@ def test_full_pipeline_observability(monkeypatch, tmp_path, capsys, mode, level)
     assert "maximum observed" in output.out
     if level != "ERROR":
         assert data["experiment_id"] in text and "request_started" in text
+        assert text.count("event=generation_first_response") == int(stream)
+        assert text.count("event=generation_finished") == 1
     else:
         assert not text
     if level != "DEBUG":
@@ -288,6 +310,7 @@ def test_full_pipeline_observability(monkeypatch, tmp_path, capsys, mode, level)
         assert stats["structured"] is None and durations["protein_resolution"] is None
     assert data["prompt"] == post.call_args.kwargs["json"]["prompt"]
     assert post.call_count == 1
+    post.return_value.close.assert_called_once_with()
 
 
 @pytest.mark.parametrize("mode", ["document", "graph", "hybrid"])
@@ -377,3 +400,124 @@ def test_missing_ollama_metrics_export_as_null(monkeypatch, tmp_path, capsys):
     assert all(value is None for value in data["metrics"]["generation"].values())
     assert data["metrics"]["stage_durations_seconds"]["generation_call"] is not None
     assert "Generation speed: unavailable" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mode", BASELINE)
+def test_modes_forward_callback_identity(monkeypatch, evidence, mode):
+    setup_run(monkeypatch, evidence)
+    module = {"direct": direct, "document": document, "graph": graph, "hybrid": hybrid}[mode]
+    generate = Mock(return_value=llm.GenerationResult("model", "answer", None, None, None))
+    monkeypatch.setattr(module, "generate_answer", generate)
+    callback = Mock()
+    getattr(module, "answer_" + mode)("Role?", "ANXA2", stream=True, on_chunk=callback)
+    assert generate.call_args.kwargs["stream"] is True
+    assert generate.call_args.kwargs["on_chunk"] is callback
+
+
+def test_stream_is_visible_before_completion_and_export_is_exact(monkeypatch, tmp_path, evidence, capsys):
+    post = setup_run(monkeypatch, evidence)
+    fragments = [" é🧬\n", "second line", "\n "]
+    def lines():
+        for index, fragment in enumerate(fragments):
+            yield json.dumps({"model": "model", "response": fragment, "done": False}).encode()
+            visible = capsys.readouterr()
+            assert fragment in visible.out
+            assert "Generation metrics" not in visible.out
+            assert "second line" not in visible.err
+        yield b'{"model":"model","done":true}'
+    post.return_value.iter_lines.return_value = lines()
+    path = tmp_path / "exact.json"
+    monkeypatch.setattr(sys, "argv", ["main.py", "--protein", "ANXA2", "--question", "Role?",
+                                      "--stream", "--export", str(path)])
+    main.main()
+    data = json.loads(path.read_text())
+    assert data["answer"] == "".join(fragments)
+    assert "second line" not in capsys.readouterr().out  # No final replay.
+    assert data["metrics"]["generation"]["total_duration_seconds"] is None
+    assert data["metrics"]["generation"]["time_to_first_token_seconds"] is not None
+
+
+@pytest.mark.parametrize("failure,code,error_type", [
+    ("interrupt_before", 130, "KeyboardInterrupt"),
+    ("interrupt_after", 130, "KeyboardInterrupt"),
+    ("invalid_json", 1, "InvalidGenerationJSON"),
+    ("invalid_event", 1, "InvalidGenerationEvent"),
+    ("ollama_error", 1, "OllamaGenerationError"),
+    ("missing_final", 1, "IncompleteGenerationStream"),
+    ("network_error", 1, "ConnectionError"),
+    ("http_error", 1, "HTTPError"),
+])
+def test_stream_failures_keep_logs_close_response_and_never_export(
+        monkeypatch, tmp_path, evidence, capsys, failure, code, error_type):
+    post = setup_run(monkeypatch, evidence)
+    response = post.return_value
+    response.status_code = 200
+    def lines():
+        if failure == "interrupt_before":
+            raise KeyboardInterrupt("secret")
+        yield b'{"model":"model","response":"visible partial text","done":false}'
+        if failure == "interrupt_after":
+            raise KeyboardInterrupt("secret")
+        if failure == "invalid_json":
+            yield b"{secret"
+        elif failure == "invalid_event":
+            yield b"[]"
+        elif failure == "ollama_error":
+            yield b'{"error":"secret"}'
+        elif failure == "network_error":
+            raise llm.requests.ConnectionError("secret")
+    response.iter_lines.return_value = lines()
+    if failure == "http_error":
+        response.status_code = 503
+        response.raise_for_status.side_effect = llm.requests.HTTPError("secret", response=response)
+    path = tmp_path / "failed.json"
+    log = tmp_path / "failed.log"
+    monkeypatch.setattr(sys, "argv", ["main.py", "--protein", "ANXA2", "--question", "Role?",
+        "--stream", "--export", str(path), "--log-file", str(log), "--log-level", "DEBUG"])
+    with pytest.raises(SystemExit) as caught:
+        main.main()
+    assert caught.value.code == code
+    assert not path.exists()
+    response.close.assert_called_once_with()
+    text = log.read_text()
+    assert "pipeline_finished" in text and "outcome=error_or_interruption" in text
+    assert f"error_type={error_type}" in text
+    assert f"status_code={503 if failure == 'http_error' else 200}" in text
+    assert "secret" not in text and "visible partial text" not in text
+    output = capsys.readouterr()
+    assert "secret" not in output.err
+    assert output.out.count("visible partial text") == int(failure not in ("interrupt_before", "http_error"))
+    assert "Generation metrics" not in output.out
+
+
+def test_empty_stream_warns_without_answer_header_and_exports_null_latencies(
+        monkeypatch, tmp_path, evidence, capsys):
+    post = setup_run(monkeypatch, evidence)
+    post.return_value.iter_lines.return_value = [b'{"model":"model","done":true}']
+    path = tmp_path / "empty-answer.json"
+    monkeypatch.setattr(sys, "argv", ["main.py", "--protein", "ANXA2", "--question", "Role?",
+                                      "--stream", "--export", str(path)])
+    main.main()
+    output = capsys.readouterr()
+    data = json.loads(path.read_text())
+    assert "without response text" in output.err
+    assert "Answer (streaming)" not in output.out
+    assert data["status"] == "completed" and data["answer"] == ""
+    assert data["metrics"]["generation"]["time_to_first_token_seconds"] is None
+    assert data["metrics"]["time_to_first_response_seconds"] is None
+
+
+def test_stream_cli_flushes_each_fragment(monkeypatch, evidence):
+    setup_run(monkeypatch, evidence)
+    def generate(*args, on_chunk, **kwargs):
+        on_chunk("first")
+        on_chunk(" second\n")
+        return llm.GenerationResult("model", "first second\n", None, None, None)
+    monkeypatch.setattr(main, "answer_direct", generate)
+    output = Mock()
+    monkeypatch.setattr(sys, "stdout", output)
+    monkeypatch.setattr(sys, "argv", ["main.py", "--protein", "ANXA2", "--question", "Role?", "--stream"])
+    main.main()
+    assert output.flush.call_count >= 3
+    written = "".join(call.args[0] for call in output.write.call_args_list)
+    assert written.count("first second\n") == 1

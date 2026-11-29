@@ -3,6 +3,7 @@
 import json
 import logging
 from dataclasses import replace
+from collections.abc import Callable
 
 from llm import DEFAULT_MODEL, generate_answer
 from uniprot import CATEGORIES, Protein, retrieve_protein
@@ -65,7 +66,8 @@ def select_context(question: str, protein: Protein) -> Protein:
 
 def answer_graph(question: str, protein: str, model: str = DEFAULT_MODEL,
                  language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
-                  uniprot_timeout: float = 60, metrics: RunMetrics | None = None):
+                  uniprot_timeout: float = 60, metrics: RunMetrics | None = None,
+                  *, stream: bool = False, on_chunk: Callable[[str], None] | None = None):
     """Resolve a human protein before generating from its structured annotations."""
     metrics = metrics or RunMetrics()
     logger.info("Resolving human protein through UniProt...")
@@ -83,4 +85,5 @@ def answer_graph(question: str, protein: str, model: str = DEFAULT_MODEL,
         context = build_context(resolved)
         prompt = build_prompt(question, resolved, context)
     return generate_answer(prompt, model=model, language=language,
-                           timeout=timeout, max_tokens=max_tokens, context=context, metrics=metrics), resolved
+                           timeout=timeout, max_tokens=max_tokens, context=context, metrics=metrics,
+                           stream=stream, on_chunk=on_chunk), resolved

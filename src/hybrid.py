@@ -3,6 +3,7 @@
 import json
 import logging
 from dataclasses import dataclass, replace
+from collections.abc import Callable
 
 from document import retrieve_passages
 from instrumentation import RunMetrics
@@ -122,7 +123,8 @@ def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
                   limit: int = 10, abstracts_only: bool = False, top_k: int = 5,
                   language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
                    document_timeout: float = 60, uniprot_timeout: float = 60,
-                   metrics: RunMetrics | None = None):
+                   metrics: RunMetrics | None = None,
+                   *, stream: bool = False, on_chunk: Callable[[str], None] | None = None):
     """Resolve identity first; source errors propagate without partial generation."""
     metrics = metrics or RunMetrics()
     logger.info("Resolving human protein through UniProt...")
@@ -144,4 +146,5 @@ def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
         evidence = build_context(context)
         prompt = build_prompt(question, context, evidence)
     return generate_answer(prompt, model=model, language=language,
-                            timeout=timeout, max_tokens=max_tokens, context=evidence, metrics=metrics), context
+                            timeout=timeout, max_tokens=max_tokens, context=evidence, metrics=metrics,
+                            stream=stream, on_chunk=on_chunk), context

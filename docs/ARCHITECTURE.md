@@ -46,7 +46,7 @@ Retrieval failures propagate to the CLI rather than silently changing modes.
 | `src/uniprot.py` | Resolve a human protein and parse selected annotations with their field paths/evidence |
 | `src/graph.py` | Select complete annotations across categories and build a structured prompt |
 | `src/hybrid.py` | Resolve identity first; combine both evidence types within a shared prompt budget |
-| `src/llm.py` | Add language instruction; call Ollama; normalize generation metrics |
+| `src/llm.py` | Add language instruction; read Ollama JSON/NDJSON; deliver optional callbacks; normalize generation metrics |
 | `src/experiment.py` | Inspect retained context; serialize selected evidence and create exclusive JSON exports |
 | `src/instrumentation.py` | Collect inclusive durations, retrieval counters, explicit HTTP attempts, and sampled memory |
 | `src/logging_config.py` | Configure application-only console/file handlers with UTC timestamps and experiment IDs |
@@ -66,7 +66,7 @@ is a development dependency. No RDFLib or SPARQL stack is used.
 | `Knowledge` | Annotation category/value, original UniProt field path, evidence dictionaries |
 | `Protein` | Resolved accession, name, gene, organism, reviewed status, annotations, omission count; derived entry URL |
 | `HybridContext` | Selected `Protein` and passages, omitted passage count, full prompt character count |
-| `GenerationResult` | Model name, answer, optional Ollama total/load/prompt/output durations, prompt/output token counts, completion reason, retained prompt/context |
+| `GenerationResult` | Model name, complete answer, optional Ollama timings/tokens, completion reason, retained prompt/context, client TTFT approximation |
 
 `GenerationResult` also retains the final HTTP prompt and optional external evidence
 context. Evidence renderers build that context before generation; the same string
@@ -164,10 +164,54 @@ combining evidence is not guaranteed to improve the answer.
 ## Local generation
 
 `llm.generate_answer` prepends a language instruction and posts to
-`http://localhost:11434/api/generate` with the requested model, `stream: false`,
+`http://localhost:11434/api/generate` with the requested model, `stream: false` by default,
 `think: false`, and `options.num_predict`. The default model is `qwen3.5:2b`.
 The endpoint is a source constant, not a CLI setting. Generation is synchronous;
-there is no streaming output or automatic retry.
+there is no automatic retry.
+
+### Streaming contract
+
+`generate_answer` and the four `answer_*` orchestrators accept keyword-only
+`stream: bool = False` and `on_chunk: Callable[[str], None] | None = None` after
+their existing parameters. Return types are unchanged. For example:
+
+```python
+result = generate_answer(prompt, stream=True, on_chunk=receive_text)
+```
+
+The callback is UI-independent and synchronous. It receives each nonempty
+`response` string exactly once, including spaces/newlines, and is ignored when
+`stream=False`. Streaming without a callback still reconstructs the full answer
+and measures TTFT. A callback exception aborts generation and propagates after
+response closure. This interface is reusable by a future caller; it does not
+implement a REST API, asynchronous adaptation, or web-disconnection handling.
+
+Streaming sets both Ollama's payload `stream: true` and Requests' `stream=True`.
+`iter_lines(chunk_size=1)` avoids the default 512-byte line buffering. Complete
+lines are decoded strictly as UTF-8 JSON; transport chunks need not coincide with
+characters or events. Empty transport lines are ignored, not response whitespace.
+Events must be objects with a string model, boolean `done`, and string `response`
+(which may be absent on the final metrics-only event). Unknown fields are ignored;
+`thinking` is not response text. Any `error` field aborts the run, even after HTTP 200.
+
+Fragments are accumulated and joined without separators or stripping. Text in the
+final event is processed before completion. `done: true` is required: EOF alone is
+not success. Final-event metrics use the same normalization as non-streaming JSON.
+A final event with no generated text is a valid empty result with a warning, not
+a no-evidence outcome. Optional missing server metrics remain unavailable.
+
+The CLI callback writes to stdout with `flush=True`; the reconstructed answer is
+not printed again. Inspection, summaries, and references remain available after
+generation. Errors after partial display leave that text visible without returning
+or exporting a partial result. Logs remain on stderr; terminal interleaving is
+accepted without an additional rendering layer.
+
+Both generation paths close the HTTP response on success, parsing/network errors,
+callback failure, and Ctrl+C, including a failure in the final request log. Cleanup
+does not replace an exception already propagating. Client closure is not a promise
+of server cancellation. Requests' timeout is a connection/read-inactivity timeout,
+not a total stream deadline; read timeouts during iteration can surface as a
+Requests `ConnectionError`.
 
 The client converts Ollama nanosecond durations to seconds. The CLI warns when
 `done_reason` is `length`; it does not infer truncation from token counts when
@@ -205,7 +249,8 @@ the completion reason is absent. Language selection does not translate searches.
 - Pipeline wall-clock time starts after the Ollama preflight and excludes final
   display, final memory snapshot, and export. Its historical boundary is preserved.
   Detailed inclusive stage durations, Ollama metrics, retrieval statistics, and
-  sampled memory complement it. There are no energy or first-token metrics.
+  sampled memory complement it. Streaming adds client-side initial-response
+  latencies; there are no energy metrics.
 
 ## Instrumentation and logging
 
@@ -234,9 +279,33 @@ duration before propagating the exception; failures do not produce a JSON export
 | `context_and_prompt_building` | Final evidence rendering and mode prompt construction; direct builds only a prompt |
 | `generation_call` | Entire instrumented generation call: pre-generation memory snapshot, language prefix, HTTP call, status/JSON processing, metric normalization |
 
+Streaming `generation_call` includes full NDJSON consumption, synchronous callbacks,
+and response closure. Pipeline time therefore includes progressive display, unlike
+the final display that still takes place outside the pipeline timer. Existing
+memory samples remain at the same boundaries; none are taken per fragment.
+
+### Initial-response latencies
+
+The client records `t_request` immediately before `requests.post()` and `t_first`
+after decoding/validating the first event with `response != ""`, before logging
+or invoking the callback. `GenerationResult.time_to_first_token_seconds` is
+`t_first - t_request`. It is a client TTFT approximation, not an exact model-token
+timestamp: it includes network transport, buffering, and JSON decoding. A fragment
+may represent several tokens; a space/newline-only string counts. Empty response
+strings and thinking fields do not trigger the measurement.
+
+`RunMetrics.time_to_first_response_seconds` is `t_first - pipeline_start`, using
+the same timestamp. It excludes Ollama preflight and is unavailable for standalone
+calls without a pipeline origin. Both measurements use `time.perf_counter()` and
+are unavailable in non-streaming mode or without response fragments. The first
+fragment is logged once as `generation_first_response`, without its text;
+`generation_finished` is logged only after a successful generation.
+
 `metrics.preflight_duration_seconds` measures the preliminary Ollama tags HTTP
 request/status check, outside pipeline time. Per-request durations describe calls
-to Requests; they exclude our start/end log formatting and higher-level parsing.
+to Requests; they exclude our start/end log formatting. Source requests exclude
+higher-level parsing. Generation requests additionally include body consumption
+as described below.
 They are already included in their application stages. Automatic HTTP redirects,
 if any, remain internal to a single Requests call, not separate trace entries.
 
@@ -330,8 +399,18 @@ including retries and functional fallback searches, with a start event before
 calling Requests. Records contain `request_id`, `source`, `operation`, `method`,
 `endpoint`, `parameters`, `attempt`, `started_at`, `duration_seconds`, `status_code`,
 `error_type`, and `result_count`. Transport failure has a null HTTP status;
-HTTP failures retain their numeric status. `error_type` describes a transport/call
-exception, not HTTP status errors raised after receipt or later parsing errors.
+HTTP failures retain their numeric status. `error_type` normally describes a
+transport/call exception, not HTTP status errors raised after receipt or later
+parsing errors. Generation requests use the optional
+`RunMetrics.request(..., consume=...)` hook: the received status is recorded before
+body processing, the callback's result is returned, and the response is closed in
+a `finally` before the request timer/log is finalized. In both generation modes,
+the trace includes status checking, body decoding, and closure; streaming also
+includes all NDJSON iteration and synchronous text callbacks. Thus generation
+`error_type` also records HTTP, decoding/protocol, callback, and interruption errors
+during consumption while preserving the actual HTTP status (including 200).
+Other HTTP callers and their transport policies are unchanged. This application
+duration is not Ollama's internal generation time or a pure network-transfer time.
 `result_count` is the number of decoded records returned by a search, not the remote
 database's total hit count; it is null for non-search requests or unavailable parsing.
 
@@ -365,7 +444,7 @@ inspectability over performance optimization and functional completeness.
 | Character-based context budgets | Simple context management | No token-window guarantee |
 | Local language model inference | Local execution and model experimentation | Hardware-dependent performance |
 | Explicit source metadata | Evidence traceability | No automatic verification of generated claims |
-| Synchronous processing | Simple execution flow | No concurrent retrieval or streaming |
+| Synchronous processing with optional text callbacks | Simple execution flow and progressive output | No concurrent retrieval; slow callbacks extend client timings |
 
 The current implementation does not include a persistent index, retrieval
 cache, or local knowledge graph.
@@ -374,7 +453,7 @@ Automatic entity and intent detection, graph enrichment, advanced retrieval,
 and systematic experimental evaluation remain outside the
 scope of this initial prototype.
 
-## Experiment export (schema 1.1)
+## Experiment export (schema 1.2)
 
 `--show-context` and `--export PATH` consume the same retained execution data.
 Without either option, no export representation is built; instrumentation and
@@ -384,13 +463,13 @@ The pipeline duration still excludes final display and export.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | `"1.1"`; independent of the application version |
+| `schema_version` | `"1.2"`; independent of the application version |
 | `experiment_id` | UUID4 shared with application logs and console summary |
 | `timestamp` | Pipeline start, ISO 8601 UTC with timezone |
 | `status` | `completed` or `no_evidence` |
 | `question`, `mode` | Original question and selected mode |
 | `protein` | `input` identifier; `resolved` UniProt identity or `null` |
-| `configuration` | Generation settings; applicable documentary/structured settings; existing prompt budget and language-prefix accounting where applicable |
+| `configuration` | Generation settings including the requested `generation.stream` boolean; applicable documentary/structured settings; existing prompt budget and language-prefix accounting where applicable |
 | `models` | Requested/reported generation names; configured embedding name and actual usage, or `null` if not applicable |
 | `retrieval.structured` | Selected category/value/field/evidence and `reference_id` |
 | `retrieval.documentary` | Selected text, exact similarity `score`, and `reference_id` |
@@ -400,12 +479,13 @@ The pipeline duration still excludes final display and export.
 | `prompt` | Exact Ollama request prompt, including language prefix; `null` without generation |
 | `answer` | Generated response or `null` |
 | `references` | Per-citation source metadata, keyed by `id`; UniProt includes URL/field, Europe PMC includes identifier/title/authors/year/URL/content type/DOI |
-| `metrics` | `pipeline_duration_seconds`, `preflight_duration_seconds`, `stage_durations_seconds`, `generation`, `memory`, `context_characters`, `prompt_characters`, `hybrid_prompt_characters` |
+| `metrics` | `pipeline_duration_seconds`, `preflight_duration_seconds`, `time_to_first_response_seconds`, `stage_durations_seconds`, `generation`, `memory`, `context_characters`, `prompt_characters`, `hybrid_prompt_characters` |
 | `external_requests` | Explicit transport attempts in execution order, including local Ollama preflight/generation |
 
 Generation metrics contain `total_duration_seconds`, `load_duration_seconds`,
 `prompt_eval_duration_seconds`, `prompt_eval_count`, `eval_count`,
-`eval_duration_seconds`, `tokens_per_second`, and `done_reason`. Durations are seconds;
+`eval_duration_seconds`, `tokens_per_second`, `done_reason`, and
+`time_to_first_token_seconds`. Durations are seconds;
 counts are tokens reported by Ollama, including any server-side prompt processing.
 Missing metrics are null. Speed is output count / output duration, null if either
 is absent or duration is nonpositive. Missing metric fields do not invalidate an
@@ -419,8 +499,13 @@ are no fabricated structured scores, full-document dumps, discarded annotations,
 or inferred biological metadata. Empty source strings remain empty. Consumers
 should tolerate new fields in future schema revisions.
 
-Schema 1.1 is additive to 1.0: the existing configuration, selected evidence,
+Schema 1.2 is additive to 1.1/1.0: the existing configuration, selected evidence,
 omission semantics, prompt/context retention, references, and outcome rules remain.
+The previously constant `configuration.generation.stream` now reflects the requested
+mode, even when generation is skipped. Initial latencies are numbers or null;
+`metrics.generation` itself remains null for `no_evidence`. An empty completed
+stream exports `answer: ""` and null initial latencies. Full reconstructed answers,
+not event lists or partial answers, are exported.
 It does not introduce failed/interrupted exports, software/model revision manifests,
 database snapshots, or deterministic generation.
 
@@ -438,3 +523,29 @@ database snapshot, or deterministic-generation guarantee is implied.
 
 See [Experiments](EXPERIMENTS.md) for experimental observations and
 explanatory hypotheses.
+
+## Manual streaming validation (not an experimental result)
+
+Run the README examples for all four modes with and without `--stream`, using
+new JSON/LOG filenames and abstracts only for documentary retrieval. Check
+progressive text, exact exported whitespace, final metrics, context inspection,
+one first-response log event, and token-limit warnings. Compare client initial
+latencies, generation-call/pipeline durations, server timings, token counts, and
+memory samples. Prefer three paired repetitions, alternating execution order and
+recording cold/warm model residency; non-streaming TTFT is unavailable, not zero.
+Live-source changes and variable answer lengths limit timing comparisons.
+
+Run sequentially, close unnecessary applications, and record available RAM/swap
+before each run. Earlier local experiments encountered OOM termination on a
+roughly 12 GB machine without swap. About 6.3 GiB available before a successful
+hybrid run is an observation, not a guaranteed safe threshold. Streaming retains
+the complete answer and does not solve model/embedding memory pressure. Existing
+memory extrema remain sampled observations, not continuous peak measurements.
+
+Interrupt a long direct generation before the first fragment and after several
+fragments, then repeat with a retrieval mode. Check exit status 130, persistent
+logs, and no JSON export. Observe Ollama CPU/GPU activity and server logs before
+and after client disconnection, with a non-interrupted control and timestamps.
+`ollama ps` establishes model residency, not whether a specific generation is
+still computing. Report cancellation, continued work, or an inconclusive outcome
+only from those observations; no server-cancellation result is assumed here.

@@ -42,12 +42,13 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
         "prompt_eval_count": result.prompt_eval_count,
         "prompt_eval_duration_seconds": result.prompt_eval_duration,
         "done_reason": result.done_reason,
+        "time_to_first_token_seconds": result.time_to_first_token_seconds,
     }
     from llm import OLLAMA_URL
 
     configuration = {
         "generation": {"language": args.language, "timeout_seconds": args.timeout,
-                       "endpoint": OLLAMA_URL, "stream": False, "think": False,
+                       "endpoint": OLLAMA_URL, "stream": getattr(args, "stream", False), "think": False,
                        "num_predict": args.max_tokens},
         "documentary": ({"timeout_seconds": args.document_timeout, "limit": args.limit,
                          "top_k": args.top_k, "abstracts_only": args.abstracts_only,
@@ -62,7 +63,7 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
         configuration["prompt_budget_characters"] = MAX_CONTEXT_CHARACTERS
         configuration["budget_includes_language_instruction"] = args.mode == "hybrid"
     return {
-        "schema_version": "1.1", "timestamp": timestamp, "experiment_id": experiment_id,
+        "schema_version": "1.2", "timestamp": timestamp, "experiment_id": experiment_id,
         "status": "completed" if result is not None else "no_evidence",
         "question": args.question, "mode": args.mode,
         "protein": {"input": args.protein, "resolved": None if protein is None else {
@@ -81,6 +82,7 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
         "answer": result.answer if result is not None else None,
         "references": references,
         "metrics": {"pipeline_duration_seconds": duration, "generation": generation_metrics,
+                     "time_to_first_response_seconds": metrics.time_to_first_response_seconds if metrics is not None else None,
                     "preflight_duration_seconds": metrics.preflight_duration if metrics is not None else None,
                     "stage_durations_seconds": metrics.stage_durations if metrics is not None else None,
                     "memory": metrics.memory_summary() if metrics is not None else None,

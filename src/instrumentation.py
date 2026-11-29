@@ -36,6 +36,7 @@ class RunMetrics:
         self.memory_samples = []
         self.pipeline_start = None
         self.preflight_duration = None
+        self.time_to_first_response_seconds = None
 
     @contextmanager
     def stage(self, name, sample_memory=False):
@@ -81,11 +82,15 @@ class RunMetrics:
                     point, sample["elapsed_seconds"], values["python_rss_bytes"], values["system_total_bytes"],
                     values["system_available_bytes"], values["swap_total_bytes"], values["swap_used_bytes"])
 
-    def request(self, source, operation, method, endpoint, call, parameters=None, attempt=1):
+    def request(self, source, operation, method, endpoint, call, parameters=None, attempt=1,
+                *, consume=None):
         """Observe an explicit HTTP attempt without changing transport policy.
 
         Callers supply only allowlisted functional parameters, never headers,
         credentials, raw payloads, response bodies, or exception messages.
+        Optional consume(response) runs inside the timer and owns body processing;
+        its result is returned and the response is closed even on interruption.
+        Consumption failures retain the received HTTP status and their error type.
         """
         parts = urlsplit(endpoint)
         endpoint = urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, "", ""))
@@ -109,7 +114,17 @@ class RunMetrics:
         try:
             response = call()
             record["status_code"] = response.status_code if isinstance(response.status_code, int) else None
-            return response
+            if consume is None:
+                return response
+            try:
+                return consume(response)
+            finally:
+                pending_error = sys.exc_info()[0] is not None
+                try:
+                    response.close()
+                except BaseException:
+                    if not pending_error:
+                        raise
         except BaseException as error:
             record["error_type"] = type(error).__name__
             raise

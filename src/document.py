@@ -1,6 +1,7 @@
 """Document-mode retrieval, context construction and local generation."""
 
 import logging
+from collections.abc import Callable
 
 from europe_pmc import retrieve_documents
 from instrumentation import RunMetrics
@@ -65,7 +66,8 @@ def retrieve_passages(question: str, protein: str, limit: int = 10,
 def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
                     limit: int = 10, abstracts_only: bool = False, top_k: int = 5,
                     language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
-                    document_timeout: float = 60, metrics: RunMetrics | None = None):
+                    document_timeout: float = 60, metrics: RunMetrics | None = None,
+                    *, stream: bool = False, on_chunk: Callable[[str], None] | None = None):
     """Retrieve and rank scientific evidence before generating an answer."""
     metrics = metrics or RunMetrics()
     selected = retrieve_passages(question, protein, limit, abstracts_only, top_k,
@@ -80,5 +82,5 @@ def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
         prompt, model=model, language=language,
         timeout=timeout,
         max_tokens=max_tokens,
-        context=context, metrics=metrics,
+        context=context, metrics=metrics, stream=stream, on_chunk=on_chunk,
     ), selected

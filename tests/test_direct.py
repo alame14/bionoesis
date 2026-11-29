@@ -30,6 +30,7 @@ def test_direct_forwards_built_prompt_and_selected_model(monkeypatch):
         timeout=300,
         max_tokens=1024,
         metrics=ANY,
+        stream=False, on_chunk=None,
     )
 
 

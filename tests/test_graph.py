@@ -124,7 +124,8 @@ def test_graph_forwards_generation_options(monkeypatch):
     assert result is generate.return_value
     retrieve.assert_called_once_with("ANXA2", timeout=12, metrics=ANY)
     generate.assert_called_once_with(graph.build_prompt("Role?", resolved), model="model",
-        language="fr", timeout=90, max_tokens=50, context=graph.build_context(resolved), metrics=ANY)
+        language="fr", timeout=90, max_tokens=50, context=graph.build_context(resolved), metrics=ANY,
+        stream=False, on_chunk=None)
 
 
 def test_no_annotations_or_resolution_failure_skips_generation(monkeypatch):

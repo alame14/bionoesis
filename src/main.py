@@ -28,6 +28,7 @@ def main() -> None:
                         help="Ollama generation timeout in seconds (default: 300)")
     parser.add_argument("--max-tokens", type=int, default=1024,
                         help="Maximum generated tokens (default: 1024)")
+    parser.add_argument("--stream", action="store_true", help="Display generation fragments progressively")
     parser.add_argument("--document-timeout", type=float, default=60,
                         help="Europe PMC request timeout in seconds (default: 60)")
     parser.add_argument("--uniprot-timeout", type=float, default=60,
@@ -139,6 +140,16 @@ def _run(args, metrics, experiment_id):
     pipeline_start = time.perf_counter()
     timestamp = datetime.now(timezone.utc).isoformat()
     metrics.pipeline_start = pipeline_start
+    streamed_output = False
+
+    def display_chunk(fragment):
+        nonlocal streamed_output
+        if not streamed_output:
+            print("\n--- Answer (streaming) ---", flush=True)
+            streamed_output = True
+        print(fragment, end="", flush=True)
+
+    generation_options = {"stream": args.stream, "on_chunk": display_chunk if args.stream else None}
     try:
         metrics.sample_memory("pipeline_start")
         if args.mode == "hybrid":
@@ -149,7 +160,7 @@ def _run(args, metrics, experiment_id):
                 limit=args.limit, abstracts_only=args.abstracts_only, top_k=args.top_k,
                 language=args.language, timeout=args.timeout, max_tokens=args.max_tokens,
                 document_timeout=args.document_timeout, uniprot_timeout=args.uniprot_timeout,
-                metrics=metrics,
+                metrics=metrics, **generation_options,
             )
             passages = hybrid_context.passages
             structured = hybrid_context.protein
@@ -163,7 +174,7 @@ def _run(args, metrics, experiment_id):
                 timeout=args.timeout,
                 max_tokens=args.max_tokens,
                 document_timeout=args.document_timeout,
-                metrics=metrics,
+                metrics=metrics, **generation_options,
             )
         elif args.mode == "graph":
             from graph import answer_graph
@@ -172,20 +183,26 @@ def _run(args, metrics, experiment_id):
                 args.question, args.protein, model=args.model, language=args.language,
                 timeout=args.timeout, max_tokens=args.max_tokens,
                 uniprot_timeout=args.uniprot_timeout,
-                metrics=metrics,
+                metrics=metrics, **generation_options,
             )
         else:
             result = answer_direct(
                 args.question, args.protein, model=args.model, language=args.language,
                 timeout=args.timeout,
                 max_tokens=args.max_tokens,
-                metrics=metrics,
+                metrics=metrics, **generation_options,
             )
     finally:
         pipeline_duration = time.perf_counter() - pipeline_start
         # Final logging must not hide an error already propagating from the pipeline.
         pending_error = sys.exc_info()[0] is not None
         try:
+            if streamed_output:
+                try:
+                    print(flush=True)
+                except (OSError, UnicodeError):
+                    if not pending_error:
+                        raise
             metrics.sample_memory("pipeline_end")
             logger.info("event=pipeline_finished duration_seconds=%.6f outcome=%s", pipeline_duration,
                         "error_or_interruption" if pending_error else "returned")
@@ -204,6 +221,9 @@ def _run(args, metrics, experiment_id):
     print(f"\nExperiment ID: {experiment_id}")
     print(f"Pipeline duration: {pipeline_duration:.2f} s")
     print(f"Ollama preflight HTTP check: {metrics.preflight_duration:.6f} s (outside pipeline)")
+    first_response = metrics.time_to_first_response_seconds
+    print(f"Pipeline to first response: {first_response:.6f} s" if first_response is not None
+          else "Pipeline to first response: unavailable")
     print("\n--- Application metrics (inclusive durations; do not sum nested stages) ---")
     for name, duration in metrics.stage_durations.items():
         print(f"{name}: {duration:.6f} s" if duration is not None else f"{name}: unavailable / not applicable")
@@ -239,8 +259,9 @@ def _run(args, metrics, experiment_id):
         if args.export:
             write_export(args.export, experiment)
         return
-    print()
-    print(result.answer)
+    if not args.stream:
+        print()
+        print(result.answer)
     if result.done_reason == "length":
         logger.warning("Response stopped at the token limit and may be incomplete. Increase --max-tokens if needed.")
     if passages:
@@ -255,6 +276,9 @@ def _run(args, metrics, experiment_id):
                 print(f"    DOI: {doc.doi}")
     print("\n--- Generation metrics ---")
     print(f"Model: {result.model}")
+    ttft = result.time_to_first_token_seconds
+    print(f"Client time to first token (approximation): {ttft:.6f} s" if ttft is not None
+          else "Client time to first token (approximation): unavailable")
     for label, value in (("Ollama total duration", result.total_duration),
                          ("Ollama load duration", result.load_duration),
                          ("Ollama prompt evaluation duration", result.prompt_eval_duration),

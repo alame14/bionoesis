@@ -1,7 +1,10 @@
 """Local language model interface for Ollama."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
+import json
 import logging
+import time
 
 import requests
 from instrumentation import RunMetrics
@@ -11,6 +14,22 @@ logger = logging.getLogger("bionoesis.llm")
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 DEFAULT_MODEL = "qwen3.5:2b"
+
+
+class OllamaGenerationError(RuntimeError):
+    """Ollama reported an error in the response body."""
+
+
+class InvalidGenerationJSON(ValueError):
+    """A generation event could not be decoded as UTF-8 JSON."""
+
+
+class InvalidGenerationEvent(ValueError):
+    """A generation event has missing or invalid required fields."""
+
+
+class IncompleteGenerationStream(RuntimeError):
+    """The stream ended without a final done=true event."""
 
 
 def language_instruction(language: str) -> str:
@@ -40,6 +59,7 @@ class GenerationResult:
     load_duration: float | None = None
     prompt_eval_count: int | None = None
     prompt_eval_duration: float | None = None
+    time_to_first_token_seconds: float | None = None
 
     @property
     def tokens_per_second(self):
@@ -54,28 +74,56 @@ def generate_answer(
     max_tokens: int = 1024,
     context: str | None = None,
     metrics: RunMetrics | None = None,
+    *, stream: bool = False,
+    on_chunk: Callable[[str], None] | None = None,
 ) -> GenerationResult:
-    """Generate an answer with a local Ollama model."""
+    """Return a complete answer; optionally deliver nonempty fragments synchronously.
+
+    The callback is UI-independent, receives exact text, and is ignored unless
+    stream is true. Callback errors propagate after the response is closed.
+    """
     if timeout <= 0:
         raise ValueError("timeout must be positive")
     if max_tokens <= 0:
         raise ValueError("max_tokens must be positive")
     metrics = metrics or RunMetrics()
     with metrics.stage("generation_call", sample_memory=True):
-        return _generate(prompt, model, language, timeout, max_tokens, context, metrics)
+        return _generate(prompt, model, language, timeout, max_tokens, context, metrics, stream, on_chunk)
 
 
-def _generate(prompt, model, language, timeout, max_tokens, context, metrics):
+def _generate(prompt, model, language, timeout, max_tokens, context, metrics, stream, on_chunk):
     """Retain the exact payload prompt and normalize optional Ollama metrics."""
     metrics.sample_memory("before_generation")
     prompt = f"{language_instruction(language)}\n\n{prompt}"
-    try:
-        response = metrics.request("Ollama", "generation", "POST", OLLAMA_URL, lambda: requests.post(
+    request_start = None
+
+    def send():
+        nonlocal request_start
+        request_start = time.perf_counter()
+        return requests.post(
             OLLAMA_URL,
-            json={"model": model, "prompt": prompt, "stream": False, "think": False,
+            json={"model": model, "prompt": prompt, "stream": stream, "think": False,
                   "options": {"num_predict": max_tokens}},
-            timeout=timeout,
-        ), parameters={"model": model, "stream": False, "think": False, "num_predict": max_tokens})
+            timeout=timeout, stream=stream,
+        )
+
+    def consume(response):
+        response.raise_for_status()
+        if stream:
+            return _read_stream(response, request_start, metrics, on_chunk)
+        data = response.json()
+        if not isinstance(data, dict):
+            raise InvalidGenerationEvent("Expected a generation object")
+        if "error" in data:
+            raise OllamaGenerationError("Ollama reported a generation error")
+        return data, data["response"], None
+
+    try:
+        data, answer, ttft = metrics.request(
+            "Ollama", "generation", "POST", OLLAMA_URL, send,
+            parameters={"model": model, "stream": stream, "think": False, "num_predict": max_tokens},
+            consume=consume,
+        )
     except requests.Timeout:
         try:
             logger.error("Ollama generation timed out (timeout: %g seconds). Increase --timeout and try again.", timeout)
@@ -85,8 +133,54 @@ def _generate(prompt, model, language, timeout, max_tokens, context, metrics):
             f"Ollama generation timed out (timeout: {timeout:g} seconds). "
             "Increase --timeout and try again."
         ) from None
-    response.raise_for_status()
-    data = response.json()
+    result = _generation_result(data, answer, prompt, context, ttft)
+    if answer == "":
+        logger.warning("event=generation_empty_response Ollama completed generation without response text.")
+    logger.info("event=generation_finished stream=%s", stream)
+    return result
+
+
+def _read_stream(response, request_start, metrics, on_chunk):
+    """Decode NDJSON incrementally; never normalize whitespace in response text."""
+    fragments = []
+    ttft = None
+    # A one-byte read size avoids Requests' default 512-byte line buffering.
+    # iter_lines still reconstructs complete lines before JSON/UTF-8 decoding.
+    for line in response.iter_lines(chunk_size=1):
+        if not line:
+            continue
+        try:
+            data = json.loads(line.decode("utf-8"))
+        except (UnicodeError, ValueError):
+            raise InvalidGenerationJSON("Invalid UTF-8 JSON in generation stream") from None
+        if not isinstance(data, dict):
+            raise InvalidGenerationEvent("Expected a generation object")
+        if "error" in data:
+            raise OllamaGenerationError("Ollama reported a generation error")
+        done = data.get("done")
+        fragment = data.get("response", "" if done is True else None)
+        if (not isinstance(done, bool)
+                or not isinstance(data.get("model"), str)
+                or not isinstance(fragment, str)):
+            raise InvalidGenerationEvent("Invalid generation event fields")
+        if fragment != "":
+            if ttft is None:
+                first_response = time.perf_counter()
+                ttft = first_response - request_start
+                if metrics.pipeline_start is not None:
+                    metrics.time_to_first_response_seconds = first_response - metrics.pipeline_start
+                logger.info("event=generation_first_response time_to_first_token_seconds=%.6f "
+                            "time_to_first_response_seconds=%s", ttft, metrics.time_to_first_response_seconds)
+            fragments.append(fragment)
+            if on_chunk is not None:
+                on_chunk(fragment)
+        if done:
+            return data, "".join(fragments), ttft
+    raise IncompleteGenerationStream("Generation stream ended before done=true")
+
+
+def _generation_result(data, answer, prompt, context, ttft):
+    """Normalize the same optional final metrics for both response formats."""
 
     def seconds(key):
         value = data.get(key)
@@ -94,7 +188,7 @@ def _generate(prompt, model, language, timeout, max_tokens, context, metrics):
 
     return GenerationResult(
         model=data["model"],
-        answer=data["response"],
+        answer=answer,
         total_duration=seconds("total_duration"),
         eval_count=data.get("eval_count"),
         eval_duration=seconds("eval_duration"),
@@ -104,4 +198,5 @@ def _generate(prompt, model, language, timeout, max_tokens, context, metrics):
         load_duration=seconds("load_duration"),
         prompt_eval_count=data.get("prompt_eval_count"),
         prompt_eval_duration=seconds("prompt_eval_duration"),
+        time_to_first_token_seconds=ttft,
     )
