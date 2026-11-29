@@ -6,6 +6,7 @@ import re
 
 import requests
 from instrumentation import RunMetrics
+from source_client import acquire, provenance
 
 BASE_URL = "https://rest.uniprot.org/uniprotkb"
 CATEGORIES = ("FUNCTION", "SUBCELLULAR LOCATION", "PATHWAY", "DISEASE", "GO", "Reactome")
@@ -33,6 +34,7 @@ class Protein:
     reviewed: bool
     knowledge: list[Knowledge]
     omitted_count: int = 0
+    provenance: list[dict] = dataclass_field(default_factory=list)
 
     @property
     def url(self) -> str:
@@ -90,22 +92,36 @@ def parse_entry(entry: dict) -> Protein:
         entry.get("entryType") == "UniProtKB reviewed (Swiss-Prot)", knowledge)
 
 
-def retrieve_protein(identifier: str, timeout: float = 60, metrics: RunMetrics | None = None) -> Protein:
+def retrieve_protein(identifier: str, timeout: float = 60, metrics: RunMetrics | None = None, *, cache=None) -> Protein:
     """Resolve an accession or exact gene symbol; never choose an ambiguous hit."""
     if timeout <= 0:
         raise ValueError("UniProt timeout must be positive")
     metrics = metrics or RunMetrics()
 
     def fetch(url, params=None):
-        with metrics.stage("structured_requests"):
-            return metrics.request("UniProt", "protein_search" if params else "protein_entry", "GET", url,
-                                   lambda: requests.get(url, params=params, timeout=timeout)
-                                   if params is not None else requests.get(url, timeout=timeout),
-                                   parameters=params)
+        def network():
+            with metrics.stage("structured_requests"):
+                return metrics.request("UniProt", "protein_search" if params else "protein_entry", "GET", url,
+                                    lambda: requests.get(url, params=params, timeout=timeout)
+                                    if params is not None else requests.get(url, timeout=timeout),
+                                    parameters=params)
+        def validate(value):
+            if not isinstance(value, dict):
+                raise ValueError("Invalid UniProt response")
+            if params is not None:
+                if not isinstance(value.get("results"), list):
+                    raise ValueError("Invalid UniProt results")
+                for item in value["results"]:
+                    parse_entry(item)
+            else:
+                parse_entry(value)
+        return acquire("UniProt", "protein_search" if params else "protein_entry", url, params,
+                       network, validate, cache=cache, metrics=metrics)
 
-    def parse(data):
+    def parse(data, operation):
         with metrics.stage("structured_parsing"):
             protein = parse_entry(data)
+            protein.provenance = [provenance(operation)]
         metrics.statistics["structured"] = {
             "annotations_retrieved": len(protein.knowledge),
             "annotations_by_category": {category: sum(item.category == category for item in protein.knowledge)
@@ -119,26 +135,31 @@ def retrieve_protein(identifier: str, timeout: float = 60, metrics: RunMetrics |
         raise ValueError("Provide an exact gene symbol or UniProt accession.")
     accession = re.fullmatch(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})", identifier)
     if accession:
-        response = fetch(f"{BASE_URL}/{identifier}.json")
-        if response.status_code == 404:
-            logger.error("No UniProt entry found for the supplied accession.")
-            raise ValueError(f"No UniProt entry found for {identifier}.")
-        response.raise_for_status()
-        return parse(response.json())
+        try:
+            data, operation = fetch(f"{BASE_URL}/{identifier}.json")
+        except requests.HTTPError as error:
+            if getattr(error.response, "status_code", None) == 404:
+                raise ValueError(f"No UniProt entry found for {identifier}.") from None
+            raise
+        return parse(data, operation)
     query = f"gene_exact:{identifier} AND organism_id:9606"
-    response = fetch(f"{BASE_URL}/search", params={
+    data, operation = fetch(f"{BASE_URL}/search", params={
         "query": query + " AND reviewed:true", "format": "json", "size": 2,
     })
-    response.raise_for_status()
-    entries = response.json().get("results", [])
-    metrics.external_requests[-1]["result_count"] = len(entries)
+    entries = data.get("results", [])
+    operation["outcome"] = "success" if entries else "empty"
+    for trace in metrics.external_requests:
+        if trace["request_id"] in operation["request_ids"] and trace["error_type"] is None:
+            trace["result_count"] = len(entries)
     if not entries:
-        response = fetch(f"{BASE_URL}/search", params={
+        data, operation = fetch(f"{BASE_URL}/search", params={
             "query": query, "format": "json", "size": 2,
         })
-        response.raise_for_status()
-        entries = response.json().get("results", [])
-        metrics.external_requests[-1]["result_count"] = len(entries)
+        entries = data.get("results", [])
+        operation["outcome"] = "success" if entries else "empty"
+        for trace in metrics.external_requests:
+            if trace["request_id"] in operation["request_ids"] and trace["error_type"] is None:
+                trace["result_count"] = len(entries)
     if not entries:
         logger.error("No human UniProt protein found for the supplied identifier.")
         raise ValueError(f"No human UniProt protein found for {identifier}.")
@@ -146,4 +167,4 @@ def retrieve_protein(identifier: str, timeout: float = 60, metrics: RunMetrics |
         logger.error("Ambiguous protein; provide an explicit UniProt accession.")
         candidates = ", ".join(entry["primaryAccession"] for entry in entries)
         raise ValueError(f"Ambiguous protein {identifier}; candidates include {candidates}. Provide an accession.")
-    return parse(entries[0])
+    return parse(entries[0], operation)

@@ -13,7 +13,13 @@ import instrumentation
 
 
 @pytest.fixture(autouse=True)
-def offline_measurements(monkeypatch):
+def offline_measurements(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
+    import retrieval
+    monkeypatch.setattr(retrieval, "embedding_identity", lambda: {
+        "name": retrieval.EMBEDDING_MODEL, "revision": "offline-test-revision", "encoding": {"version": 1}})
     def unexpected_network(*args, **kwargs):
         raise AssertionError("Unexpected live network access in an offline test")
 

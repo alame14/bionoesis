@@ -43,3 +43,10 @@ tmp/
 
 # Local experiment exports
 /experiments/
+
+# Application cache (custom destinations still require review)
+/.cache/
+cache.sqlite3
+cache.sqlite3-journal
+cache.sqlite3-wal
+cache.sqlite3-shm

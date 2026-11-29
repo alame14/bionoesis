@@ -67,12 +67,13 @@ def select_context(question: str, protein: Protein) -> Protein:
 def answer_graph(question: str, protein: str, model: str = DEFAULT_MODEL,
                  language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
                   uniprot_timeout: float = 60, metrics: RunMetrics | None = None,
-                  *, stream: bool = False, on_chunk: Callable[[str], None] | None = None):
+                  *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None):
     """Resolve a human protein before generating from its structured annotations."""
     metrics = metrics or RunMetrics()
     logger.info("Resolving human protein through UniProt...")
     with metrics.stage("protein_resolution", sample_memory=True):
-        resolved = retrieve_protein(protein, timeout=uniprot_timeout, metrics=metrics)
+        resolved = retrieve_protein(protein, timeout=uniprot_timeout, metrics=metrics,
+                                    **({"cache": cache} if cache is not None else {}))
     logger.info("Resolved protein: %s annotations.", len(resolved.knowledge))
     with metrics.stage("context_selection", sample_memory=True):
         resolved = select_context(question, resolved)

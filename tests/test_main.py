@@ -97,7 +97,7 @@ def test_modes_and_options(monkeypatch, capsys, tmp_path, evidence, mode, show, 
         return
     data = json.loads(path.read_text())
     assert data["prompt"] == payload["prompt"]
-    assert data["status"] == "completed" and data["schema_version"] == "1.2"
+    assert data["status"] == "completed" and data["schema_version"] == "1.3"
     assert data["configuration"]["generation"]["stream"] is stream
     assert (data["metrics"]["generation"]["time_to_first_token_seconds"] is not None) == stream
     assert (data["metrics"]["time_to_first_response_seconds"] is not None) == stream
@@ -248,6 +248,34 @@ def setup_complete_pipeline(monkeypatch, empty=False, oversized_document=False):
     factory = Mock(return_value=encoder)
     monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=factory))
     return post, factory
+
+
+@pytest.mark.parametrize("mode", ["document", "graph", "hybrid"])
+def test_cold_and_warm_cli_use_real_components_without_reloading(monkeypatch, tmp_path, mode):
+    post, factory = setup_complete_pipeline(monkeypatch)
+    get = Mock(wraps=main.requests.get)
+    monkeypatch.setattr(main.requests, "get", get)
+    exports = []
+    for index in range(2):
+        path = tmp_path / f"run-{index}.json"
+        monkeypatch.setattr(sys, "argv", ["main.py", "--mode", mode, "--protein", "ANXA2",
+            "--question", "Role?", "--abstracts-only", "--stream", "--export", str(path)])
+        main.main()
+        exports.append(json.loads(path.read_text()))
+    assert exports[0]["context"] == exports[1]["context"]
+    assert exports[0]["references"] != []
+    assert all(op["data_origin"] == "cache_fresh" for op in exports[1]["retrieval"]["operations"])
+    assert all(not op["request_ids"] for op in exports[1]["retrieval"]["operations"])
+    assert len(exports[1]["external_requests"]) == 2  # Actual Ollama check + generation only.
+    for first, second in zip(exports[0]["references"], exports[1]["references"]):
+        assert first["provenance"][0]["fetched_at"] == second["provenance"][0]["fetched_at"]
+    if mode != "graph":
+        factory.assert_called_once()
+        assert exports[1]["models"]["embeddings"]["used"] is True
+        assert exports[1]["models"]["embeddings"]["loaded"] is False
+        assert exports[1]["retrieval"]["statistics"]["documentary"]["passages_vectorized"] == 0
+        assert exports[1]["metrics"]["cache"]["avoided"]["embedding_model_loads"] == 1
+    assert post.call_count == 2
 
 
 @pytest.mark.parametrize("mode", BASELINE)

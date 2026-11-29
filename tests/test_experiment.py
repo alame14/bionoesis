@@ -71,7 +71,7 @@ def test_permission_error_has_explicit_cli_status(monkeypatch, caplog):
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_schema_12_keeps_existing_fields_and_adds_initial_latencies(stream):
+def test_schema_13_keeps_existing_fields_and_initial_latencies(stream):
     args = SimpleNamespace(mode="direct", language="en", timeout=300, max_tokens=1024,
                            question="Role?", protein="ANXA2", model="requested")
     # Old internal callers without a stream attribute still use the default.
@@ -85,7 +85,7 @@ def test_schema_12_keeps_existing_fields_and_adds_initial_latencies(stream):
     metrics.time_to_first_response_seconds = 1.5 if stream else None
     data = experiment.build_experiment(args, result, [], None, None, 5, "timestamp",
                                        metrics=metrics, experiment_id="run-id")
-    assert data["schema_version"] == "1.2"
+    assert data["schema_version"] == "1.3"
     assert data["configuration"]["generation"] == {
         "language": "en", "timeout_seconds": 300, "endpoint": OLLAMA_URL,
         "stream": stream, "think": False, "num_predict": 1024}

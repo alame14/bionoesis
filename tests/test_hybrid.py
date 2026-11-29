@@ -150,7 +150,7 @@ def test_document_wrapper_reuses_retrieval_and_forwards_options(monkeypatch):
     assert retained is selected and result is generate.return_value
 
 
-def test_retrieve_passages_uses_mock_encoder_without_download(monkeypatch):
+def test_retrieve_passages_delegates_encoder_loading_until_cache_lookup(monkeypatch):
     docs = passages()[0].document
     monkeypatch.setattr(document, "retrieve_documents", Mock(return_value=[docs]))
     encoder = Mock()
@@ -160,9 +160,10 @@ def test_retrieve_passages_uses_mock_encoder_without_download(monkeypatch):
     monkeypatch.setattr(document, "semantic_search", search)
     selected = document.retrieve_passages("Role?", "ANXA2", top_k=2)
     assert selected is search.return_value
-    factory.assert_called_once_with(document.EMBEDDING_MODEL)
+    factory.assert_not_called()
     assert search.call_args.args[0] == "ANXA2: Role?"
-    assert search.call_args.args[2:] == (encoder, 2)
+    assert search.call_args.args[2:] == (None, 2)
+    assert search.call_args.kwargs["cache"] is None
 
 
 @pytest.mark.parametrize("mode", ["direct", "document", "graph", "hybrid"])

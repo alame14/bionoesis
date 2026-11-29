@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import math
 import sys
 import time
 import traceback
@@ -15,14 +16,21 @@ from direct import answer_direct
 from llm import DEFAULT_MODEL, OLLAMA_URL
 from instrumentation import RunMetrics, utc_timestamp
 from logging_config import LoggingFailure, close_logging, configure_logging
+from cache import CacheConfig, LocalCache
 
 logger = logging.getLogger("bionoesis.main")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ask a protein question with local generation.")
-    parser.add_argument("--question", required=True, help="Question about the protein")
-    parser.add_argument("--protein", required=True, help="Explicit protein identifier, e.g. ANXA2")
+    parser.add_argument("--question", help="Question about the protein")
+    parser.add_argument("--protein", help="Explicit protein identifier, e.g. ANXA2")
+    cache_options = parser.add_mutually_exclusive_group()
+    cache_options.add_argument("--no-cache", action="store_true", help="Disable all cache reads and writes")
+    cache_options.add_argument("--refresh-cache", action="store_true", help="Recompute and replace validated cache entries")
+    cache_options.add_argument("--clear-cache", action="store_true", help="Delete BioNoesis cache entries only, then exit")
+    parser.add_argument("--cache-dir", type=Path, help="Directory containing the application SQLite cache")
+    parser.add_argument("--cache-ttl-days", type=float, default=7, help="External data validity in days (default: 7)")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Ollama model to use")
     parser.add_argument("--timeout", type=float, default=300,
                         help="Ollama generation timeout in seconds (default: 300)")
@@ -45,6 +53,20 @@ def main() -> None:
                         help="Technical logging threshold (default: INFO)")
     parser.add_argument("--log-file", metavar="PATH", help="Also write technical logs to a new UTF-8 file")
     args = parser.parse_args()
+    if not math.isfinite(args.cache_ttl_days) or args.cache_ttl_days <= 0:
+        parser.error("--cache-ttl-days must be finite and positive")
+    if args.clear_cache:
+        allowed = {"--clear-cache", "--cache-dir", "--log-level", "--log-file"}
+        if any(token.split("=", 1)[0] not in allowed for token in sys.argv[1:] if token.startswith("--")):
+            parser.error("--clear-cache is a standalone maintenance operation")
+    elif args.question is None or args.protein is None:
+        parser.error("--question and --protein are required")
+    args.cache_config = CacheConfig(args.cache_dir, not args.no_cache, args.refresh_cache,
+                                    args.cache_ttl_days * 86400)
+    database = args.cache_config.path / "cache.sqlite3"
+    for output in (args.export, args.log_file):
+        if output and Path(output).resolve() == database.resolve():
+            parser.error("Output paths must not target the cache database")
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
     if args.document_timeout <= 0:
@@ -64,7 +86,14 @@ def main() -> None:
             parser.error("--log-file and --export must use different paths")
         configuration = configure_logging(experiment_id, args.log_level, args.log_file)
         logger.info("event=run_started mode=%s", args.mode)
-        _run(args, metrics, experiment_id)
+        if args.clear_cache:
+            cache = LocalCache(args.cache_config, metrics)
+            try:
+                print(f"Cache entries cleared: {cache.clear()}")
+            finally:
+                cache.close()
+        else:
+            _run(args, metrics, experiment_id)
         logger.info("event=run_finished")
     except KeyboardInterrupt:
         _report_failure(configuration, experiment_id, "WARNING", "Execution interrupted")
@@ -150,6 +179,9 @@ def _run(args, metrics, experiment_id):
         print(fragment, end="", flush=True)
 
     generation_options = {"stream": args.stream, "on_chunk": display_chunk if args.stream else None}
+    cache = LocalCache(args.cache_config, metrics) if args.mode != "direct" else None
+    if cache is not None:
+        generation_options["cache"] = cache
     try:
         metrics.sample_memory("pipeline_start")
         if args.mode == "hybrid":
@@ -193,6 +225,8 @@ def _run(args, metrics, experiment_id):
                 metrics=metrics, **generation_options,
             )
     finally:
+        if cache is not None:
+            cache.close()
         pipeline_duration = time.perf_counter() - pipeline_start
         # Final logging must not hide an error already propagating from the pipeline.
         pending_error = sys.exc_info()[0] is not None
@@ -235,6 +269,7 @@ def _run(args, metrics, experiment_id):
         print(f"{label}: {value} bytes" if value is not None else f"{label}: unavailable")
     print("Memory scope: current Python process RSS and system snapshots; not transient peaks or Ollama profiling.")
     print(f"Retrieval statistics: {metrics.statistics}")
+    print(f"Cache: {metrics.cache_summary()}")
     print(f"Context characters: {len(result.context) if result is not None and result.context is not None else None}")
     print(f"Prompt characters: {len(result.prompt) if result is not None and result.prompt is not None else None}")
     if hybrid_context is not None:

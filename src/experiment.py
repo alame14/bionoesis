@@ -16,14 +16,16 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
         doc = passage.document
         references.append({"id": reference_id, "source": "Europe PMC",
                            **{key: getattr(doc, key) for key in
-                              ("identifier", "title", "authors", "year", "url", "content_type", "doi")}})
+                               ("identifier", "title", "authors", "year", "url", "content_type", "doi")}})
+        references[-1].update(provenance=doc.provenance, identifiers=doc.identifiers,
+                              source_records=doc.source_records)
         documentary.append({"reference_id": reference_id, "text": passage.text,
                             "score": passage.score})
     if protein is not None:
         for index, item in enumerate(protein.knowledge, 1):
             reference_id = f"G{index}" if args.mode == "hybrid" else str(index)
             references.append({"id": reference_id, "source": "UniProt", "url": protein.url,
-                               "field": item.field})
+                               "field": item.field, "provenance": protein.provenance})
             structured.append({"reference_id": reference_id, "category": item.category,
                                "value": item.value, "field": item.field, "evidence": item.evidence})
     documentary_mode = args.mode in ("document", "hybrid")
@@ -33,7 +35,10 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
         from retrieval import EMBEDDING_MODEL
 
         embeddings = {"name": EMBEDDING_MODEL,
-                      "used": hybrid.embeddings_used if hybrid is not None else bool(passages)}
+                      "used": hybrid.embeddings_used if hybrid is not None else bool(passages),
+                      "revision": (metrics.embedding_identity or {}).get("revision") if metrics else None,
+                      "encoding": (metrics.embedding_identity or {}).get("encoding") if metrics else None,
+                      "loaded": metrics.embedding_loaded if metrics else None}
     generation_metrics = None if result is None else {
         "total_duration_seconds": result.total_duration,
         "eval_count": result.eval_count, "eval_duration_seconds": result.eval_duration,
@@ -55,6 +60,11 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
                          "chunk_size_characters": 500} if documentary_mode else None),
         "structured": ({"timeout_seconds": args.uniprot_timeout} if structured_mode else None),
     }
+    from cache import CacheConfig
+    from source_client import retry_configuration
+
+    configuration["cache"] = getattr(args, "cache_config", CacheConfig(enabled=False)).export()
+    configuration["source_requests"] = retry_configuration() if documentary_mode or structured_mode else None
     if structured_mode:
         if args.mode == "hybrid":
             from hybrid import MAX_CONTEXT_CHARACTERS
@@ -63,7 +73,7 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
         configuration["prompt_budget_characters"] = MAX_CONTEXT_CHARACTERS
         configuration["budget_includes_language_instruction"] = args.mode == "hybrid"
     return {
-        "schema_version": "1.2", "timestamp": timestamp, "experiment_id": experiment_id,
+        "schema_version": "1.3", "timestamp": timestamp, "experiment_id": experiment_id,
         "status": "completed" if result is not None else "no_evidence",
         "question": args.question, "mode": args.mode,
         "protein": {"input": args.protein, "resolved": None if protein is None else {
@@ -74,6 +84,8 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
                                   "reported": result.model if result is not None else None},
                    "embeddings": embeddings},
         "retrieval": {"structured": structured, "documentary": documentary,
+                      "operations": metrics.retrieval_operations if metrics else [],
+                      "deduplication": metrics.deduplication if metrics else None,
                       "statistics": metrics.statistics if metrics is not None else None,
                       "omissions": {"structured": protein.omitted_count if protein else None,
                                     "documentary": hybrid.omitted_passages if hybrid else None}},
@@ -82,6 +94,8 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
         "answer": result.answer if result is not None else None,
         "references": references,
         "metrics": {"pipeline_duration_seconds": duration, "generation": generation_metrics,
+                     "cache": metrics.cache_summary() if metrics else None,
+                     "retry_wait_duration_seconds": metrics.retry_wait_duration if metrics else None,
                      "time_to_first_response_seconds": metrics.time_to_first_response_seconds if metrics is not None else None,
                     "preflight_duration_seconds": metrics.preflight_duration if metrics is not None else None,
                     "stage_durations_seconds": metrics.stage_durations if metrics is not None else None,
@@ -90,6 +104,10 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
                     "prompt_characters": len(result.prompt) if result is not None and result.prompt is not None else None,
                      "hybrid_prompt_characters": hybrid.prompt_characters if hybrid else None},
         "external_requests": metrics.external_requests if metrics is not None else [],
+        "cache": {"operations": metrics.cache_operations if metrics else [],
+                  "storage_failed": any(e["kind"] == "cache_unavailable" for e in metrics.degradations) if metrics else False},
+        "degradation": {"active": bool(metrics.degradations) if metrics else False,
+                        "events": metrics.degradations if metrics else []},
     }
 
 

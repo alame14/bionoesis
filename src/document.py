@@ -33,12 +33,13 @@ def build_prompt(question: str, protein: str, passages: list[Passage],
 
 def retrieve_passages(question: str, protein: str, limit: int = 10,
                       abstracts_only: bool = False, top_k: int = 5,
-                       document_timeout: float = 60, metrics: RunMetrics | None = None) -> list[Passage]:
+                       document_timeout: float = 60, metrics: RunMetrics | None = None, *, cache=None) -> list[Passage]:
     """Retrieve and rank passages without generating an answer."""
     metrics = metrics or RunMetrics()
     with metrics.stage("document_retrieval", sample_memory=True):
         documents = retrieve_documents(
-            protein, question, limit, abstracts_only, document_timeout=document_timeout, metrics=metrics
+            protein, question, limit, abstracts_only, document_timeout=document_timeout, metrics=metrics,
+            **({"cache": cache} if cache is not None else {}),
         )
     with metrics.stage("chunking", sample_memory=True):
         passages = [Passage(text, doc) for doc in documents for text in chunk_text(doc.text)]
@@ -51,12 +52,7 @@ def retrieve_passages(question: str, protein: str, limit: int = 10,
     if not passages:
         logger.info("No accessible evidence found; generation skipped.")
         return []
-    with metrics.stage("embedding_model_loading", sample_memory=True):
-        from sentence_transformers import SentenceTransformer
-
-        logger.info("Loading embedding model: %s", EMBEDDING_MODEL)
-        encoder = SentenceTransformer(EMBEDDING_MODEL)
-    selected = semantic_search(f"{protein}: {question}", passages, encoder, top_k, metrics=metrics)
+    selected = semantic_search(f"{protein}: {question}", passages, None, top_k, metrics=metrics, cache=cache)
     if stats is not None:
         stats["passages_semantically_selected"] = len(selected)
     logger.info("Selected %s passages.", len(selected))
@@ -67,11 +63,11 @@ def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
                     limit: int = 10, abstracts_only: bool = False, top_k: int = 5,
                     language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
                     document_timeout: float = 60, metrics: RunMetrics | None = None,
-                    *, stream: bool = False, on_chunk: Callable[[str], None] | None = None):
+                    *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None):
     """Retrieve and rank scientific evidence before generating an answer."""
     metrics = metrics or RunMetrics()
     selected = retrieve_passages(question, protein, limit, abstracts_only, top_k,
-                                 document_timeout, metrics=metrics)
+                                 document_timeout, metrics=metrics, **({"cache": cache} if cache is not None else {}))
     if not selected:
         return None, []
     logger.info("Generating answer with %s...", model)

@@ -1,0 +1,225 @@
+"""Isolated SQLite, lifecycle, CLI maintenance and embedding compatibility tests."""
+
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import sqlite3
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+
+from cache import CacheConfig, LocalCache, InvalidCache, cache_key, DATABASE_NAME
+from europe_pmc import Document
+from instrumentation import RunMetrics
+import main
+import retrieval
+from retrieval import Passage, semantic_search, vector_payload
+
+
+def test_keys_are_stable_and_sensitive():
+    assert cache_key({"b": 1, "a": 2}) == cache_key({"a": 2, "b": 1})
+    assert cache_key({"a": " x"}) != cache_key({"a": "x"})
+    assert cache_key({"a": 1}) != cache_key({"a": 2})
+
+
+def test_persistence_expiry_refresh_and_original_date(tmp_path):
+    created = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+    cache = LocalCache(CacheConfig(tmp_path))
+    cache.put("api", {"q": 1}, b"data", created)
+    cache.close()
+    cache = LocalCache(CacheConfig(tmp_path))
+    entry, outcome = cache.get("api", {"q": 1})
+    assert outcome == "hit" and entry.payload == b"data" and entry.created_at == created
+    cache.config = replace(cache.config, ttl_seconds=1)
+    entry, outcome = cache.get("api", {"q": 1})
+    assert outcome == "expired" and entry.stale
+    assert cache.connection.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == 1
+    assert cache.get("api", {"q": 1}, expiring=False)[1] == "hit"
+    cache.config = replace(cache.config, refresh=True)
+    assert cache.get("api", {"q": 1}) == (None, "bypassed")
+    cache.close()
+
+
+@pytest.mark.parametrize("timestamp", ["bad", "2020-01-01", "2999-01-01T00:00:00+00:00"])
+def test_invalid_timestamps_are_not_fresh(tmp_path, timestamp):
+    cache = LocalCache(CacheConfig(tmp_path))
+    cache.put("api", {}, b"data", timestamp)
+    assert cache.get("api", {}) == (None, "invalid")
+    cache.close()
+
+
+def test_integrity_and_unrelated_file_preserved_by_clear(tmp_path):
+    neighbor = tmp_path / "important.txt"
+    neighbor.write_text("keep")
+    cache = LocalCache(CacheConfig(tmp_path))
+    cache.put("api", {}, b"original")
+    cache.connection.execute("UPDATE entries SET payload=?", (b"corrupt",))
+    assert cache.get("api", {}) == (None, "invalid")
+    cache.connection.commit()
+    assert cache.clear() == 1
+    assert neighbor.read_text() == "keep"
+    assert (tmp_path / DATABASE_NAME).exists()
+    cache.close()
+
+
+def test_no_cache_and_absent_clear_do_not_create_storage(tmp_path):
+    directory = tmp_path / "absent"
+    cache = LocalCache(CacheConfig(directory, enabled=False))
+    cache.get("api", {})
+    cache.put("api", {}, b"x")
+    assert not directory.exists()
+    assert LocalCache(CacheConfig(directory)).clear() == 0
+    assert not directory.exists()
+
+
+def test_foreign_database_is_preserved(tmp_path):
+    path = tmp_path / DATABASE_NAME
+    with sqlite3.connect(path) as connection:
+        connection.execute("CREATE TABLE important (value TEXT)")
+    before = path.read_bytes()
+    cache = LocalCache(CacheConfig(tmp_path))
+    with pytest.raises(InvalidCache):
+        cache.clear()
+    assert path.read_bytes() == before
+
+
+def test_symbolic_database_is_refused(tmp_path):
+    target = tmp_path / "target"
+    target.write_text("keep")
+    (tmp_path / DATABASE_NAME).symlink_to(target)
+    with pytest.raises(InvalidCache):
+        LocalCache(CacheConfig(tmp_path)).clear()
+    assert target.read_text() == "keep"
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("locked"), OSError("disk full"), InvalidCache("version")])
+def test_storage_failure_disables_cache_and_is_traced(tmp_path, monkeypatch, error):
+    metrics = RunMetrics()
+    cache = LocalCache(CacheConfig(tmp_path), metrics)
+    monkeypatch.setattr(cache, "open", Mock(side_effect=error))
+    assert cache.get("api", {}) == (None, "unavailable")
+    cache.put("api", {}, b"x")
+    assert cache.failed and metrics.degradations[0]["kind"] == "cache_unavailable"
+    assert metrics.cache_operations[0]["error_type"] == type(error).__name__
+
+
+def test_write_failure_preserves_old_transaction(tmp_path, monkeypatch):
+    cache = LocalCache(CacheConfig(tmp_path))
+    cache.put("api", {}, b"old")
+    with pytest.raises(KeyboardInterrupt):
+        with cache.connection:
+            cache.connection.execute("UPDATE entries SET payload=?", (b"new",))
+            raise KeyboardInterrupt
+    assert cache.get("api", {})[0].payload == b"old"
+    cache.close()
+
+
+@pytest.mark.parametrize("options", [
+    ["--no-cache", "--refresh-cache"], ["--clear-cache", "--question", "q"],
+    ["--cache-ttl-days", "nan"], ["--cache-ttl-days", "0"], ["--cache-ttl-days", "inf"],
+])
+def test_invalid_cache_options_do_not_network(monkeypatch, options):
+    get = Mock()
+    monkeypatch.setattr(main.requests, "get", get)
+    monkeypatch.setattr(sys, "argv", ["main.py", *options])
+    with pytest.raises(SystemExit, match="2"):
+        main.main()
+    get.assert_not_called()
+
+
+def test_clear_cli_needs_no_protein_or_ollama(tmp_path, monkeypatch, capsys):
+    get = Mock()
+    monkeypatch.setattr(main.requests, "get", get)
+    monkeypatch.setattr(sys, "argv", ["main.py", "--clear-cache", "--cache-dir", str(tmp_path / "absent")])
+    main.main()
+    get.assert_not_called()
+    assert "Cache entries cleared: 0" in capsys.readouterr().out
+
+
+def passage(text="one"):
+    return Passage(text, Document("MED:1", "Title", "Authors", "2026", "url", text, "abstract"))
+
+
+def encoder(monkeypatch, dimension=2):
+    fake = Mock()
+    def encode(text, **kwargs):
+        row = np.zeros(dimension, dtype=np.float32)
+        row[0] = 1
+        return np.stack([row for _ in text]) if isinstance(text, list) else row
+    fake.encode.side_effect = encode
+    factory = Mock(return_value=fake)
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=factory))
+    return fake, factory
+
+
+def test_complete_cache_avoids_encoder_and_preserves_provenance(tmp_path, monkeypatch):
+    fake, factory = encoder(monkeypatch)
+    cache = LocalCache(CacheConfig(tmp_path))
+    doc_passage = passage()
+    first = semantic_search("q", [doc_passage], None, cache=cache)
+    assert factory.call_count == 1
+    fake.encode.reset_mock()
+    factory.reset_mock()
+    # Any accidental attempt to import an encoder is now fatal.
+    monkeypatch.setitem(sys.modules, "sentence_transformers", None)
+    metrics = RunMetrics()
+    second = semantic_search("q", [doc_passage], None, cache=cache, metrics=metrics)
+    assert first[0].score == second[0].score
+    assert second[0].document is doc_passage.document
+    factory.assert_not_called()
+    fake.encode.assert_not_called()
+    assert metrics.stage_durations["passage_embeddings"] is None
+    assert metrics.avoided == {"http_requests": 0, "passage_encodings": 1,
+                               "query_encodings": 1, "embedding_model_loads": 1}
+    cache.close()
+
+
+def test_partial_cache_only_calculates_missing_vectors(tmp_path, monkeypatch):
+    fake, factory = encoder(monkeypatch)
+    cache = LocalCache(CacheConfig(tmp_path))
+    semantic_search("q", [passage()], None, cache=cache)
+    fake.encode.reset_mock()
+    metrics = RunMetrics()
+    metrics.statistics["documentary"] = {}
+    semantic_search("new question", [passage(), passage("new passage")], None, cache=cache, metrics=metrics)
+    assert fake.encode.call_args_list[0].args[0] == ["passage: new passage"]
+    assert fake.encode.call_args_list[1].args[0] == "query: new question"
+    assert metrics.statistics["documentary"]["passages_vectorized"] == 1
+    assert metrics.statistics["documentary"]["passage_embeddings_reused"] == 1
+    cache.close()
+
+
+def test_revision_change_never_mixes_vectors(tmp_path, monkeypatch):
+    fake, factory = encoder(monkeypatch)
+    cache = LocalCache(CacheConfig(tmp_path))
+    semantic_search("q", [passage()], None, cache=cache)
+    monkeypatch.setattr(retrieval, "embedding_identity", lambda: {"name": "model", "revision": "other", "encoding": {}})
+    fake.encode.reset_mock()
+    semantic_search("q", [passage()], None, cache=cache)
+    assert fake.encode.call_count == 2
+    assert factory.call_args.kwargs["revision"] == "other"
+    cache.close()
+
+
+def test_partial_cache_dimension_mismatch_recomputes_all(tmp_path, monkeypatch):
+    encoder(monkeypatch, 2)
+    cache = LocalCache(CacheConfig(tmp_path))
+    semantic_search("q", [passage()], None, cache=cache)
+    fake, _ = encoder(monkeypatch, 3)
+    metrics = RunMetrics()
+    result = semantic_search("new", [passage()], None, cache=cache, metrics=metrics)
+    assert result[0].score == 1
+    assert metrics.avoided["passage_encodings"] == 0
+    assert fake.encode.call_count == 3
+    cache.close()
+
+
+@pytest.mark.parametrize("vector", [np.array([float("nan")], dtype=np.float32),
+                                     np.array([[1]], dtype=np.float32), np.array([1], dtype=np.int32)])
+def test_invalid_vectors_refused(vector):
+    with pytest.raises(ValueError):
+        retrieval.decode_vector(vector_payload(vector))

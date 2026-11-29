@@ -1,12 +1,13 @@
 """Retrieve scientific abstracts and available full texts from Europe PMC."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 import time
 from xml.etree import ElementTree
 
 import requests
 from instrumentation import RunMetrics
+from source_client import acquire, provenance
 
 BASE_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 logger = logging.getLogger("bionoesis.europe_pmc")
@@ -24,6 +25,9 @@ class Document:
     text: str
     content_type: str
     doi: str = ""
+    provenance: list[dict] = field(default_factory=list)
+    identifiers: dict = field(default_factory=dict)
+    source_records: list[dict] = field(default_factory=list)
 
 
 def request_document(url: str, timeout: float, params=None, metrics: RunMetrics | None = None):
@@ -55,6 +59,7 @@ def retrieve_documents(
     protein: str, question: str, limit: int = 10, abstracts_only: bool = False,
     document_timeout: float = 60,
     metrics: RunMetrics | None = None,
+    *, cache=None,
 ) -> list[Document]:
     """Search Europe PMC, preferring available full text unless disabled."""
     if limit <= 0:
@@ -73,29 +78,31 @@ def retrieve_documents(
     escaped_question = question.replace('"', " ")
     query = f'"{escaped_protein}" AND ({escaped_question})'
     logger.info("Searching Europe PMC (limit: %s).", limit)
-    response = request_document(
-        f"{BASE_URL}/search",
-        params={"query": query, "format": "json", "resultType": "core", "pageSize": limit},
-        timeout=document_timeout,
-        metrics=metrics,
-    )
-    response.raise_for_status()
-    records = response.json().get("resultList", {}).get("result", [])
-    metrics.external_requests[-1]["result_count"] = len(records)
+    def search(query):
+        params = {"query": query, "format": "json", "resultType": "core", "pageSize": limit}
+        def validate(value):
+            if (not isinstance(value, dict) or not isinstance(value.get("resultList"), dict)
+                    or not isinstance(value["resultList"].get("result"), list)
+                    or not all(isinstance(item, dict) for item in value["resultList"]["result"])):
+                raise ValueError("Invalid Europe PMC response")
+        data, operation = acquire("Europe PMC", "document_search", f"{BASE_URL}/search", params,
+            lambda: request_document(f"{BASE_URL}/search", document_timeout, params, metrics),
+            validate, cache=cache, metrics=metrics)
+        records = data.get("resultList", {}).get("result", [])
+        operation["outcome"] = "success" if records else "empty"
+        for trace in metrics.external_requests:
+            if trace["request_id"] in operation["request_ids"] and trace["error_type"] is None:
+                trace["result_count"] = len(records)
+        return records, operation
+
+    records, search_operation = search(query)
     if not records:
         logger.info("No results for protein and question; retrying with protein only (semantic ranking follows).")
-        response = request_document(
-            f"{BASE_URL}/search",
-            params={"query": f'"{escaped_protein}"', "format": "json", "resultType": "core", "pageSize": limit},
-            timeout=document_timeout,
-            metrics=metrics,
-        )
-        response.raise_for_status()
-        records = response.json().get("resultList", {}).get("result", [])
-        metrics.external_requests[-1]["result_count"] = len(records)
+        records, search_operation = search(f'"{escaped_protein}"')
     logger.info("Europe PMC returned %s records.", len(records))
     documents = []
     for record in records:
+        document_provenance = [provenance(search_operation)]
         with metrics.stage("document_preparation"):
             identifier = record.get("id", "")
             source = record.get("source", "MED")
@@ -106,15 +113,16 @@ def retrieve_documents(
             pmcid = record.get("pmcid")
         if not abstracts_only and pmcid:
             logger.info("Fetching full text.")
-            full_response = request_document(
-                f"{BASE_URL}/{pmcid}/fullTextXML", timeout=document_timeout, metrics=metrics
-            )
-            if full_response.status_code in (403, 404):
+            endpoint = f"{BASE_URL}/{pmcid}/fullTextXML"
+            full_xml, full_operation = acquire("Europe PMC", "full_text", endpoint, None,
+                lambda: request_document(endpoint, document_timeout, metrics=metrics),
+                ElementTree.fromstring, cache=cache, metrics=metrics, xml=True)
+            document_provenance.append(provenance(full_operation))
+            if full_xml is None:
                 logger.warning("Full text unavailable; using abstract if available.")
             else:
-                full_response.raise_for_status()
                 with metrics.stage("document_preparation"):
-                    root = ElementTree.fromstring(full_response.content)
+                    root = ElementTree.fromstring(full_xml)
                     body = root.find(".//body")
                     if body is not None:
                         text = " ".join(" ".join(body.itertext()).split())
@@ -129,6 +137,7 @@ def retrieve_documents(
                 authors=record.get("authorString", ""), year=record.get("pubYear", ""),
                 url=f"https://europepmc.org/article/{source}/{identifier}",
                 text=text, content_type=content_type, doi=record.get("doi", ""),
+                provenance=document_provenance,
             )
             documents.append(document)
             stats["documents_retrieved"] += 1

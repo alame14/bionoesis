@@ -156,6 +156,11 @@ results. See [Exploratory experiments](docs/EXPERIMENTS.md) for the initial comp
 | `--export PATH` | Disabled | Save a completed experiment as JSON; the file must not exist |
 | `--log-level {DEBUG,INFO,WARNING,ERROR}` | `INFO` | Technical logging threshold; independent of metrics, inspection, and export |
 | `--log-file PATH` | Disabled | Also write technical logs to a new UTF-8 file; the file must not exist |
+| `--no-cache` | Disabled | Disable all application cache reads and writes |
+| `--refresh-cache` | Disabled | Bypass existing entries and replace them only after success |
+| `--clear-cache` | Disabled | Standalone maintenance: delete only application cache entries and exit |
+| `--cache-dir PATH` | XDG cache directory, then `bionoesis` | Select application cache storage |
+| `--cache-ttl-days` | `7` | Positive validity period for external source data |
 
 Numeric limits and timeouts must be positive. Source-specific parameters apply
 only to modes using that source. Alternative generation models can be selected,
@@ -251,7 +256,7 @@ labels, references, available similarity scores, and the exact evidence context.
 Structured annotations have no similarity score. Direct mode explicitly reports
 that no external knowledge is used.
 
-JSON schema `1.2` records a UUID4 experiment identifier, the UTC start timestamp, question, input/resolved protein,
+JSON schema `1.3` records a UUID4 experiment identifier, the UTC start timestamp, question, input/resolved protein,
 mode, applicable execution configuration, requested/reported generation models,
 embedding model usage, selected evidence, references, exact context, final prompt
 (including the language instruction), answer, detailed metrics, intermediate retrieval

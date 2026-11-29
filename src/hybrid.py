@@ -124,14 +124,16 @@ def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
                   language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
                    document_timeout: float = 60, uniprot_timeout: float = 60,
                    metrics: RunMetrics | None = None,
-                   *, stream: bool = False, on_chunk: Callable[[str], None] | None = None):
+                   *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None):
     """Resolve identity first; source errors propagate without partial generation."""
     metrics = metrics or RunMetrics()
     logger.info("Resolving human protein through UniProt...")
     with metrics.stage("protein_resolution", sample_memory=True):
-        resolved = retrieve_protein(protein, timeout=uniprot_timeout, metrics=metrics)
+        resolved = retrieve_protein(protein, timeout=uniprot_timeout, metrics=metrics,
+                                    **({"cache": cache} if cache is not None else {}))
     passages = retrieve_passages(question, resolved.gene or resolved.accession,
-                                 limit, abstracts_only, top_k, document_timeout, metrics=metrics)
+                                 limit, abstracts_only, top_k, document_timeout, metrics=metrics,
+                                 **({"cache": cache} if cache is not None else {}))
     with metrics.stage("context_selection", sample_memory=True):
         context = select_context(question, resolved, passages, language)
     context.embeddings_used = bool(passages)

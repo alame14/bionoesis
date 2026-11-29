@@ -37,6 +37,32 @@ class RunMetrics:
         self.pipeline_start = None
         self.preflight_duration = None
         self.time_to_first_response_seconds = None
+        self.cache_operations = []
+        self.retrieval_operations = []
+        self.degradations = []
+        self.deduplication = None
+        self.embedding_identity = None
+        self.embedding_loaded = False
+        self.avoided = {"http_requests": 0, "passage_encodings": 0,
+                        "query_encodings": 0, "embedding_model_loads": 0}
+        self.retry_wait_duration = None
+
+    def degrade(self, kind, source=None, operation_id=None, reason=None, fetched_at=None, age_seconds=None):
+        self.degradations.append({"kind": kind, "source": source, "operation_id": operation_id,
+                                  "reason": reason, "fetched_at": fetched_at, "age_seconds": age_seconds})
+
+    def cache_summary(self):
+        counters = {}
+        durations = {"lookup": None, "write": None, "clear": None}
+        for event in self.cache_operations:
+            namespace = event["namespace"] or "maintenance"
+            counts = counters.setdefault(namespace, {})
+            label = event["action"] + "_" + event["outcome"]
+            counts[label] = counts.get(label, 0) + 1
+            action = event["action"]
+            durations[action] = (durations[action] or 0.0) + event["duration_seconds"]
+        return {"counters": counters, "durations_seconds": durations,
+                "avoided": dict(self.avoided), "estimated_saved_duration_seconds": None}
 
     @contextmanager
     def stage(self, name, sample_memory=False):

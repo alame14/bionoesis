@@ -526,6 +526,61 @@ explanatory hypotheses.
 
 ## Manual streaming validation (not an experimental result)
 
+## Local cache and additive export schema 1.3
+
+`cache.py` provides a lazy, versioned SQLite store shared by source responses and
+passage/query embeddings. The CLI enables it by default in
+`${XDG_CACHE_HOME:-~/.cache}/bionoesis/cache.sqlite3`; standalone Python retrieval
+does not persist data unless a `LocalCache` is explicitly supplied. A cache hit
+never creates a synthetic HTTP trace. `source_client.py` records logical source
+operations independently of actual transport attempts.
+
+External responses are valid for seven days by default (`--cache-ttl-days`).
+Expiration is evaluated from the original UTC retrieval date using the current
+TTL; expired entries remain stored. Hits never renew the date. Only validated
+successes, including successful empty searches, are stored. Prepared documents,
+annotations, contexts, rankings and generated answers are not separately cached.
+
+`--no-cache` performs no storage I/O. `--refresh-cache` bypasses existing data and
+replaces each entry only after success; it is mutually exclusive with disabling
+or clearing the cache. `--clear-cache --cache-dir PATH` is standalone maintenance,
+requires no protein/question or Ollama, and deletes rows only in an identified
+BioNoesis database. Foreign databases and symlink destinations are refused;
+neighboring files and model caches are untouched. This is logical deletion, not
+secure physical erasure. Ordinary storage errors disable the cache with an
+explicit warning and degradation record; maintenance failures remain failures.
+
+Embedding keys include the exact prefixed text, immutable locally identifiable
+model revision, encoding contract and relevant library versions. The encoder is
+loaded only when vectors are missing. An unidentified revision is never used to
+reuse vectors; if it remains unknown after loading, vectors are not persisted.
+Known revisions are passed explicitly to the loader. Partial-cache dimension
+incompatibility causes full recomputation rather than mixing vector spaces.
+NumPy payloads are loaded without pickle and validated for shape/dtype/finiteness.
+No remote revision check is performed on a warm run. Explicit caller-provided
+encoders do not share the application embedding cache.
+
+**Metric evolution:** `passages_vectorized` counts the actual unique passage
+inputs submitted to encode calls, including recomputations, not all passages
+whose vectors were used. `passage_embeddings_reused` and
+`query_embeddings_reused` distinguish cached use. A completely warm retrieval
+has null encoding/loading durations, not invented zero durations.
+
+Schema 1.3 retains all 1.2 fields and adds `configuration.cache`,
+`configuration.source_requests`, `models.embeddings.revision/encoding/loaded`,
+`retrieval.operations`, `retrieval.deduplication`, reference provenance/identifiers,
+`cache.operations`, `degradation`, `metrics.cache`, and measured retry waits.
+Logical acquisitions retain cache lookup status, actual request IDs, origin,
+original retrieval timestamp, data age at use, content hash and elapsed duration.
+Cache events retain namespace/key/action/outcome and measured elapsed time, never
+vectors or source bodies. Cache summaries aggregate event outcomes and durations,
+plus counts of actually avoided HTTP/encoding/loading operations.
+`estimated_saved_duration_seconds` is always null: no time saving is inferred.
+Durations overlap enclosing stages and must not be added to parent timings.
+Unknown/non-applicable measurements remain null, applicable empty collections
+are empty arrays, and measured zero counts are zero. Source failures still do
+not produce partial experiment exports.
+
 Run the README examples for all four modes with and without `--stream`, using
 new JSON/LOG filenames and abstracts only for documentary retrieval. Check
 progressive text, exact exported whitespace, final metrics, context inspection,
