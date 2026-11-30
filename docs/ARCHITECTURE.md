@@ -119,7 +119,8 @@ validation. The model is asked to acknowledge uncertainty, without enforcement.
    records with a PMCID and extract the article body. Unavailable full text
    (HTTP 403/404) permits an abstract fallback; records without usable text are skipped.
 3. Split text at word boundaries into passages of at most 500 characters. There
-   is no overlap; a single word exceeding the size limit raises `ValueError`.
+   is no overlap; exceptionally, a word exceeding the size limit is split into
+   bounded pieces without losing its characters. Ordinary chunk boundaries are unchanged.
 4. Resolve cached passage/query vectors first; load `intfloat/multilingual-e5-small`
    lazily through Sentence Transformers only if compatible vectors are missing.
    Encode passages with `passage: ` and the protein/question query with `query: `.
@@ -226,6 +227,11 @@ does not replace an exception already propagating. Client closure is not a promi
 of server cancellation. Requests' timeout is a connection/read-inactivity timeout,
 not a total stream deadline; read timeouts during iteration can surface as a
 Requests `ConnectionError`.
+
+Both response modes validate final completion, string model/answer fields and
+optional metrics before accepting a result. Durations must be finite nonnegative
+numbers; token counts must be nonnegative integers, never booleans. Absent/null
+metrics remain unavailable. Invalid metrics fail inside the HTTP consumption trace.
 
 The client converts Ollama nanosecond durations to seconds. The CLI warns when
 `done_reason` is `length`; it does not infer truncation from token counts when
@@ -530,6 +536,10 @@ not event lists or partial answers, are exported.
 It does not introduce failed/interrupted exports or complete software/generation-model revision manifests,
 database snapshots, or deterministic generation.
 
+An earlier, non-destructive check rejects existing destinations (including dangling
+symlinks) and missing/non-directory parents before Ollama preflight. It neither
+creates nor reserves a file and cannot guarantee later permissions or disk space.
+
 The writer serializes and UTF-8 encodes the complete payload before opening the
 destination. Nonfinite JSON numbers are rejected. Exclusive file creation prevents
 overwrites; parent directories must already exist. If writing/flushing/closing
@@ -659,6 +669,15 @@ full-text request. A component with conflicting values in an identifier namespac
 is kept entirely split. Compatible groups preserve source records and identifiers,
 select the most complete abstract, and retain first-input group ranking. Multiple
 passages/citations from one retained publication remain possible.
+
+Abstracts are normalized with a tolerant standard-library HTML parser, separately
+from strict JSON structure/metadata validation. Entities and scientific inline
+formulas retain their text; block tags separate paragraphs without inserting
+spaces inside subscript/superscript content. Raw source payloads remain cached and
+hashed unchanged. This tolerance does not apply to full-text XML.
+
+SSL/security, URL/header/schema configuration and unqualified proxy errors are
+excluded from both retries and stale recovery by one shared classifier.
 
 JATS article bodies are extracted with namespace support. A 403/404 or valid
 article without a usable body permits abstract fallback; malformed XML, unexpected

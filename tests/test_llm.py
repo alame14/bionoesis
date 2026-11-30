@@ -197,7 +197,7 @@ def test_callback_failure_closes_and_cleanup_does_not_replace_error(monkeypatch,
 @pytest.mark.parametrize("stream", [False, True])
 def test_request_finish_logging_failure_cannot_leak_response(monkeypatch, stream):
     response, _ = stream_response(monkeypatch, [event("answer", done=True)])
-    response.json.return_value = {"model": "model", "response": "answer"}
+    response.json.return_value = {"model": "model", "response": "answer", "done": True}
     original = llm.logger.info
     def log(message, *args):
         if "request_finished" in message:
@@ -211,7 +211,7 @@ def test_request_finish_logging_failure_cannot_leak_response(monkeypatch, stream
 
 def test_nonstream_callback_is_ignored_and_missing_metrics_stay_null(monkeypatch):
     response, post = stream_response(monkeypatch, [])
-    response.json.return_value = {"model": "model", "response": " Answer\n"}
+    response.json.return_value = {"model": "model", "response": " Answer\n", "done": True}
     metrics = RunMetrics()
     metrics.pipeline_start = 0.0
     callback = Mock()

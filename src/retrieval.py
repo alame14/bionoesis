@@ -95,7 +95,12 @@ def chunk_text(text: str, chunk_size: int = 500) -> list[str]:
                 current = ""
             for word in paragraph.split():
                 if len(word) > chunk_size:
-                    raise ValueError("A word exceeds chunk_size")
+                    if current:
+                        chunks.append(current)
+                        current = ""
+                    split_at = ((len(word) - 1) // chunk_size) * chunk_size
+                    chunks.extend(word[offset:offset + chunk_size] for offset in range(0, split_at, chunk_size))
+                    word = word[split_at:]
                 candidate = f"{current} {word}" if current else word
                 if len(candidate) > chunk_size:
                     chunks.append(current)

@@ -137,6 +137,19 @@ def show_context(experiment):
           else "No context used: no answer generated.")
 
 
+def validate_export_destination(path):
+    """Reject obvious destination problems without reserving or touching a file."""
+    destination = Path(path)
+    try:
+        destination.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise FileExistsError("Export destination already exists")
+    if not destination.parent.is_dir():
+        raise NotADirectoryError("Export parent must be an existing directory")
+
+
 def export_experiment(path, experiment):
     """Create an export exclusively; remove our file if writing fails."""
     # Serialize before creating a file, including strict rejection of NaN/Infinity.

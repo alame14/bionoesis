@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 import logging
 import time
+from html.parser import HTMLParser
 from xml.etree import ElementTree
 
 import requests
@@ -12,6 +13,31 @@ from publications import deduplicate
 
 BASE_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 logger = logging.getLogger("bionoesis.europe_pmc")
+
+
+def normalize_abstract(text):
+    """Decode HTML without inserting spaces inside scientific inline formulas."""
+    class TextParser(HTMLParser):
+        blocks = {"p", "div", "br", "section", "li", "h1", "h2", "h3", "tr"}
+
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.parts = []
+
+        def handle_data(self, data):
+            self.parts.append(data)
+
+        def handle_starttag(self, tag, attrs):
+            if tag in self.blocks and self.parts and not self.parts[-1].endswith((" ", "\n", "\t")):
+                self.parts.append(" ")
+
+        def handle_endtag(self, tag):
+            self.handle_starttag(tag, [])
+
+    parser = TextParser()
+    parser.feed(text)
+    parser.close()
+    return "".join(parser.parts).strip()
 
 
 @dataclass
@@ -87,8 +113,6 @@ def retrieve_documents(
                 for name in ("id", "source", "title", "authorString", "pubYear", "doi", "pmcid", "pmid", "abstractText"):
                     if item.get(name) is not None and not isinstance(item[name], str):
                         raise ValueError("Invalid Europe PMC metadata")
-                if item.get("abstractText"):
-                    ElementTree.fromstring(f"<root>{item['abstractText']}</root>")
         data, operation = acquire("Europe PMC", "document_search", f"{BASE_URL}/search", params,
             lambda: request_document(f"{BASE_URL}/search", document_timeout, params, metrics),
             validate, cache=cache, metrics=metrics)
@@ -118,7 +142,7 @@ def retrieve_documents(
             source = record.get("source", "MED")
             abstract = record.get("abstractText") or ""
             if abstract:
-                abstract = " ".join(ElementTree.fromstring(f"<root>{abstract}</root>").itertext())
+                abstract = normalize_abstract(abstract)
             text, content_type = abstract, "abstract"
             pmcid = record.get("pmcid")
             selection = {"requested": "abstract" if abstracts_only else "full_text_preferred",

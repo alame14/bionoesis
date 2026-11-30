@@ -54,7 +54,7 @@ def main() -> None:
                         help="Technical logging threshold (default: INFO)")
     parser.add_argument("--log-file", metavar="PATH", help="Also write technical logs to a new UTF-8 file")
     args = parser.parse_args()
-    if not math.isfinite(args.cache_ttl_days) or args.cache_ttl_days <= 0:
+    if not math.isfinite(args.cache_ttl_days * 86400) or args.cache_ttl_days <= 0:
         parser.error("--cache-ttl-days must be finite and positive")
     if args.allow_stale_cache and (args.no_cache or args.refresh_cache or args.clear_cache):
         parser.error("--allow-stale-cache cannot be combined with --no-cache, --refresh-cache or --clear-cache")
@@ -70,12 +70,9 @@ def main() -> None:
     for output in (args.export, args.log_file):
         if output and Path(output).resolve() == database.resolve():
             parser.error("Output paths must not target the cache database")
-    if args.timeout <= 0:
-        parser.error("--timeout must be positive")
-    if args.document_timeout <= 0:
-        parser.error("--document-timeout must be positive")
-    if args.uniprot_timeout <= 0:
-        parser.error("--uniprot-timeout must be positive")
+    for name in ("timeout", "document_timeout", "uniprot_timeout"):
+        if not math.isfinite(getattr(args, name)) or getattr(args, name) <= 0:
+            parser.error(f"--{name.replace('_', '-')} must be finite and positive")
     if args.max_tokens <= 0:
         parser.error("--max-tokens must be positive")
     if args.limit <= 0 or args.top_k <= 0:
@@ -96,6 +93,10 @@ def main() -> None:
             finally:
                 cache.close()
         else:
+            if args.export:
+                from experiment import validate_export_destination
+
+                validate_export_destination(args.export)
             _run(args, metrics, experiment_id)
         logger.info("event=run_finished")
     except KeyboardInterrupt:

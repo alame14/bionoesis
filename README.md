@@ -173,7 +173,7 @@ results. See [Exploratory experiments](docs/EXPERIMENTS.md) for the initial comp
 | `--cache-ttl-days` | `7` | Positive validity period for external source data |
 | `--allow-stale-cache` | Disabled | Permit compatible expired source data only after temporary acquisition failure |
 
-Numeric limits and timeouts must be positive. Source-specific parameters apply
+Numeric limits and timeouts must be finite and positive. Source-specific parameters apply
 only to modes using that source. Alternative generation models can be selected,
 but compatibility and answer quality have not been systematically evaluated.
 
@@ -197,7 +197,9 @@ The configured timeouts apply per attempt, not to the entire acquisition.
 
 With `--allow-stale-cache`, a compatible expired entry can supply data after
 temporary failure; logs and schema 1.3 record its original date and age. Permanent
-errors, invalid responses and interruptions never enable this fallback. A source
+errors, invalid responses and interruptions never enable this fallback.
+SSL/security and unqualified proxy/configuration failures are permanent for this
+policy: they are neither retried nor recovered through expired data. A source
 failure is not an empty search and does not change the requested retrieval mode.
 
 Publication notices are deduplicated by normalized DOI/PMID/PMCID before fetching
@@ -270,6 +272,9 @@ just model computation. Non-streaming, skipped generation, and completed streams
 without response text have unavailable initial latencies. Empty completed answers
 produce a warning. Streaming does not guarantee faster total generation.
 
+Both generation modes require `done: true`, a string model/answer, and valid
+optional metrics (finite nonnegative durations and nonnegative integer counts,
+excluding booleans). Missing/null optional metrics remain unavailable.
 Invalid JSON/events, in-stream Ollama errors (including after HTTP 200), and a
 stream ending without `done: true` stop the run with an error. Ctrl+C closes the
 response and exits 130. Previously displayed text can remain on the terminal, but
@@ -293,7 +298,9 @@ python src/main.py --mode hybrid --abstracts-only --language en --protein ANXA2 
 ```
 
 Choose a new filename for every run. BioNoesis refuses to overwrite files and
-does not create parent directories. Write/serialization errors produce an explicit
+checks obvious destination problems before any external call. This preliminary
+check does not reserve the path: exclusive creation still protects the final write.
+BioNoesis does not create parent directories. Write/serialization errors produce an explicit
 error and a nonzero exit status; an incomplete file created by the failed write is
 removed. The answer remains visible if export fails after generation.
 

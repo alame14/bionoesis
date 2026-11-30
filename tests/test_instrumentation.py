@@ -239,7 +239,7 @@ def test_empty_documents_do_not_claim_embeddings(monkeypatch):
     ({"eval_duration": 1_000_000_000}, None),
 ])
 def test_optional_ollama_metrics(monkeypatch, data, expected_speed):
-    monkeypatch.setattr(llm.requests, "post", Mock(return_value=response({"model": "model", "response": "Answer", **data})))
+    monkeypatch.setattr(llm.requests, "post", Mock(return_value=response({"model": "model", "response": "Answer", "done": True, **data})))
     metrics = RunMetrics()
     result = llm.generate_answer("Prompt", metrics=metrics)
     assert result.tokens_per_second == expected_speed

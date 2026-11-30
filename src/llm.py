@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import json
 import logging
+import math
 import time
 
 import requests
@@ -116,6 +117,7 @@ def _generate(prompt, model, language, timeout, max_tokens, context, metrics, st
             raise InvalidGenerationEvent("Expected a generation object")
         if "error" in data:
             raise OllamaGenerationError("Ollama reported a generation error")
+        _validate_final(data, data.get("response"))
         return data, data["response"], None
 
     try:
@@ -163,6 +165,8 @@ def _read_stream(response, request_start, metrics, on_chunk):
                 or not isinstance(data.get("model"), str)
                 or not isinstance(fragment, str)):
             raise InvalidGenerationEvent("Invalid generation event fields")
+        if done:
+            _validate_final(data, fragment)
         if fragment != "":
             if ttft is None:
                 first_response = time.perf_counter()
@@ -177,6 +181,26 @@ def _read_stream(response, request_start, metrics, on_chunk):
         if done:
             return data, "".join(fragments), ttft
     raise IncompleteGenerationStream("Generation stream ended before done=true")
+
+
+def _validate_final(data, answer):
+    """Reject incomplete responses and invalid optional server metrics in either mode."""
+    if (data.get("done") is not True or not isinstance(data.get("model"), str)
+            or not isinstance(answer, str)
+            or (data.get("done_reason") is not None and not isinstance(data["done_reason"], str))):
+        raise InvalidGenerationEvent("Invalid final generation fields")
+    for key in ("total_duration", "load_duration", "eval_duration", "prompt_eval_duration",
+                "eval_count", "prompt_eval_count"):
+        value = data.get(key)
+        if value is None:
+            continue
+        valid = isinstance(value, int) if key.endswith("count") else isinstance(value, (int, float))
+        try:
+            valid = valid and not isinstance(value, bool) and value >= 0 and math.isfinite(value)
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise InvalidGenerationEvent("Invalid final generation metric")
 
 
 def _generation_result(data, answer, prompt, context, ttft):

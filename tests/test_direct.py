@@ -37,7 +37,7 @@ def test_direct_forwards_built_prompt_and_selected_model(monkeypatch):
 def test_generate_answer_uses_ollama_with_thinking_disabled(monkeypatch):
     response = Mock()
     response.json.return_value = {
-        "model": "qwen3.5:2b",
+        "model": "qwen3.5:2b", "done": True,
         "response": "Réponse",
         "total_duration": 2_000_000_000,
         "eval_count": 5,
@@ -65,7 +65,7 @@ def test_generate_answer_uses_ollama_with_thinking_disabled(monkeypatch):
 def test_language_instruction_can_be_overridden(monkeypatch):
     response = Mock()
     response.json.return_value = {
-        "model": "qwen3.5:2b", "response": "Answer", "total_duration": 1,
+        "model": "qwen3.5:2b", "response": "Answer", "total_duration": 1, "done": True,
         "eval_count": 1, "eval_duration": 1,
     }
     post = Mock(return_value=response)
@@ -91,7 +91,7 @@ def test_direct_forwards_custom_timeout(monkeypatch):
 def test_custom_token_limit_and_completion_reason(monkeypatch):
     response = Mock()
     response.json.return_value = {
-        "model": "qwen3.5:2b", "response": "Partial answer", "total_duration": 1,
+        "model": "qwen3.5:2b", "response": "Partial answer", "total_duration": 1, "done": True,
         "eval_count": 64, "eval_duration": 1, "done_reason": "length",
     }
     post = Mock(return_value=response)

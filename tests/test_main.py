@@ -44,7 +44,7 @@ def setup_run(monkeypatch, evidence):
     monkeypatch.setattr(main.requests, "get", Mock(return_value=Mock(json=Mock(return_value={
         "models": [{"name": llm.DEFAULT_MODEL}]}))))
     post = Mock(return_value=Mock(json=Mock(return_value={
-        "model": "reported-model", "response": "Answer", "total_duration": 2_000_000_000,
+        "model": "reported-model", "response": "Answer", "total_duration": 2_000_000_000, "done": True,
         "eval_count": 4, "eval_duration": 500_000_000, "done_reason": "length"})))
     monkeypatch.setattr(llm.requests, "post", post)
     post.return_value.iter_lines.return_value = [json.dumps({
@@ -208,9 +208,12 @@ def test_omitted_annotations_not_exported(monkeypatch, tmp_path, evidence):
 
 
 def test_cli_export_failure_preserves_answer(monkeypatch, tmp_path, evidence, capsys):
-    setup_run(monkeypatch, evidence)
+    post = setup_run(monkeypatch, evidence)
     path = tmp_path / "existing.json"
-    path.write_text("original")
+    def race(*args, **kwargs):
+        path.write_text("original")
+        return post.return_value
+    post.side_effect = race
     monkeypatch.setattr(sys, "argv", ["main.py", "--protein", "ANXA2", "--question", "Role?",
                                       "--export", str(path)])
     with pytest.raises(SystemExit, match="1"):
@@ -237,7 +240,7 @@ def setup_complete_pipeline(monkeypatch, empty=False, oversized_document=False):
         return Mock(status_code=200, json=Mock(return_value=data))
     monkeypatch.setattr(main.requests, "get", get)
     post = Mock(return_value=Mock(status_code=200, json=Mock(return_value={
-        "model": llm.DEFAULT_MODEL, "response": "Answer", "total_duration": 2_000_000_000,
+        "model": llm.DEFAULT_MODEL, "response": "Answer", "total_duration": 2_000_000_000, "done": True,
         "load_duration": 100_000_000, "prompt_eval_duration": 200_000_000,
         "prompt_eval_count": 30, "eval_count": 4, "eval_duration": 500_000_000})))
     monkeypatch.setattr(llm.requests, "post", post)
@@ -477,15 +480,15 @@ def test_logging_only_does_not_create_export_representation(monkeypatch, tmp_pat
     assert "Answer" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("failure", ["xml", "embeddings", "ollama_payload"])
+@pytest.mark.parametrize("failure", ["source_structure", "embeddings", "ollama_payload"])
 def test_component_errors_are_logged_without_partial_exports(monkeypatch, tmp_path, failure):
     post, factory = setup_complete_pipeline(monkeypatch)
-    if failure == "xml":
+    if failure == "source_structure":
         original_get = main.requests.get
         def bad_xml(url, **kwargs):
             reply = original_get(url, **kwargs)
             if "europepmc" in url:
-                reply.json.return_value = {"resultList": {"result": [{"abstractText": "<invalid>"}]}}
+                reply.json.return_value = {"resultList": {"result": [{"abstractText": 123}]}}
             return reply
         monkeypatch.setattr(main.requests, "get", bad_xml)
     elif failure == "embeddings":
@@ -506,7 +509,7 @@ def test_component_errors_are_logged_without_partial_exports(monkeypatch, tmp_pa
 
 def test_missing_ollama_metrics_export_as_null(monkeypatch, tmp_path, capsys):
     post, _ = setup_complete_pipeline(monkeypatch)
-    post.return_value.json.return_value = {"model": llm.DEFAULT_MODEL, "response": "Answer"}
+    post.return_value.json.return_value = {"model": llm.DEFAULT_MODEL, "response": "Answer", "done": True}
     path = tmp_path / "no_server_metrics.json"
     monkeypatch.setattr(sys, "argv", ["main.py", "--protein", "ANXA2", "--question", "Role?", "--export", str(path)])
     main.main()

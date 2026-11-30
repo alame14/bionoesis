@@ -28,6 +28,19 @@ def retry_configuration():
         for source in ("UniProt", "Europe PMC")}}
 
 
+def temporary_failure(error):
+    """Share a conservative transport classification between retry and stale policy."""
+    if isinstance(error, (requests.exceptions.SSLError, requests.exceptions.ProxyError,
+                          requests.exceptions.InvalidURL, requests.exceptions.InvalidSchema,
+                          requests.exceptions.MissingSchema, requests.exceptions.InvalidHeader,
+                          requests.exceptions.URLRequired)):
+        return False
+    if isinstance(error, (requests.Timeout, requests.ConnectionError)):
+        return True
+    return (isinstance(error, requests.HTTPError)
+            and getattr(getattr(error, "response", None), "status_code", None) in RETRY_STATUSES)
+
+
 def retry_after(value):
     """Parse seconds or an HTTP date; never accept nonfinite or negative delays."""
     if not isinstance(value, str):
@@ -57,11 +70,11 @@ def request_source(source, operation, endpoint, params, timeout, metrics, stage)
                 response = metrics.request(source, operation, "GET", endpoint,
                     lambda: requests.get(endpoint, params=params, timeout=timeout) if params is not None
                     else requests.get(endpoint, timeout=timeout), parameters=params, attempt=attempt)
-        except (requests.Timeout, requests.ConnectionError) as error:
+        except requests.RequestException as error:
             transport_error = error
         trace = metrics.external_requests[-1]
         status = trace["status_code"]
-        temporary = transport_error is not None or status in RETRY_STATUSES
+        temporary = temporary_failure(transport_error) if transport_error is not None else status in RETRY_STATUSES
         trace["retryable"] = temporary
         header = response.headers.get("Retry-After") if response is not None and temporary else None
         trace["retry_after_seconds"] = retry_after(header)
@@ -70,7 +83,10 @@ def request_source(source, operation, endpoint, params, timeout, metrics, stage)
             logger.warning("event=retry_after_invalid source=%s attempt=%s", source, attempt)
         trace["retry_wait_duration_seconds"] = 0.0
         if not temporary:
-            trace["retry_decision"] = "success" if status is None or status < 400 else "stop_permanent"
+            permanent = transport_error is not None or (status is not None and status >= 400)
+            trace["retry_decision"] = "stop_permanent" if permanent else "success"
+            if transport_error is not None:
+                raise transport_error
             return response
         delay = max(float(attempt), trace["retry_after_seconds"] or 0.0)
         decision = ("retry_after_exceeds_cap" if delay > RETRY_AFTER_CAP else
@@ -137,9 +153,8 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
         try:
             try:
                 response = fetch()
-            except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as error:
-                status = getattr(getattr(error, "response", None), "status_code", None)
-                temporary = isinstance(error, (requests.Timeout, requests.ConnectionError)) or status in RETRY_STATUSES
+            except requests.RequestException as error:
+                temporary = temporary_failure(error)
                 if (temporary and cache is not None and cache.config.enabled and cache.config.allow_stale
                         and not cache.config.refresh and entry is not None and entry.stale):
                     try:
