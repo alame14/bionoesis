@@ -644,8 +644,22 @@ recomputation. No embedding or source body is duplicated in metric records.
 The loaded transformer's available immutable revision is checked against the
 pinned identity before reuse of partial data. An unresolved branch alias is not
 re-read after loading and assumed to identify the loaded weights: only the
-loaded model's revision may establish the previously unknown identity. Cached
-vectors must be finite normalized float32 one-dimensional arrays. Incompatible
+loaded model's revision may establish the previously unknown identity.
+If the loaded revision is unknown, all read vectors are rejected for this run and
+all inputs are recomputed without persistence; the exported revision is null.
+Provenance resolution is independent of application storage, including `--no-cache`.
+Encoding contract v2 prevents reuse of vectors previously persisted without this
+verification. SQLite format and export schema remain unchanged. Rejected lookup
+events become `invalid`, including dimensionally incompatible batches; avoided-work
+counts describe only actual reuse. Unique encode inputs and reused passage
+occurrences retain their separate counting conventions.
+
+The transformer commit reported by the loaded object is the available identity,
+not a cryptographic attestation of pooling/tokenizer files or the complete model.
+No remote check or additional encoder loading is performed solely for provenance.
+Caller-provided encoders remain outside the shared E5 identity/cache contract.
+
+Cached vectors must be finite normalized float32 one-dimensional arrays. Incompatible
 cached shapes trigger recomputation, including an inconsistent fully populated
 cache. These checks do not replace real validation against installed models.
 

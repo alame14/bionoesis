@@ -23,7 +23,7 @@ def embedding_identity():
     config = try_to_load_from_cache(EMBEDDING_MODEL, "config.json", revision="main")
     revision = Path(config).parent.name if isinstance(config, str) else None
     return {"name": EMBEDDING_MODEL, "revision": revision,
-            "encoding": {"version": 1, "max_seq_length": 512, "normalize_embeddings": True,
+            "encoding": {"version": 2, "max_seq_length": 512, "normalize_embeddings": True,
                          "convert_to_numpy": True, "dtype": "float32", "prefixes": ["passage: ", "query: "],
                          "sentence_transformers": version("sentence-transformers"),
                          "transformers": version("transformers"), "torch": version("torch"),
@@ -128,7 +128,7 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
     if not passages or top_k <= 0:
         return []
     metrics = metrics or RunMetrics()
-    identity = embedding_identity() if model is None and cache is not None and cache.config.enabled else None
+    identity = embedding_identity() if model is None else None
     metrics.embedding_identity = identity
     texts = [f"passage: {p.text}" for p in passages]
     query_text = f"query: {question}"
@@ -141,7 +141,7 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
     def namespace(text):
         return "query_embedding" if text == query_text else "passage_embedding"
 
-    if cache is not None and identity and identity["revision"]:
+    if cache is not None and cache.config.enabled and identity and identity["revision"]:
         for text in keys:
             entry, _ = cache.get(namespace(text), descriptor(text), expiring=False)
             if entry is not None:
@@ -151,9 +151,16 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
                     cache.reject_read(namespace(text), descriptor(text))
                     logger.warning("event=invalid_embedding key=%s", cache_key(descriptor(text)))
     reused = set(vectors)
-    if len({vector.shape for vector in vectors.values()}) > 1:
+
+    def reject_reused():
+        # Reject with the original read identity before changing provenance/keys.
+        for text in reused:
+            cache.reject_read(namespace(text), descriptor(text))
         vectors.clear()
         reused.clear()
+
+    if len({vector.shape for vector in vectors.values()}) > 1:
+        reject_reused()
     missing = [text for text in keys if text not in vectors]
     calculated_queries = 0
     if missing:
@@ -162,9 +169,12 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
             actual_revision = loaded_revision(model)
             if actual_revision and identity["revision"] and actual_revision != identity["revision"]:
                 raise ValueError("Loaded encoder does not match the requested immutable revision")
-            if actual_revision and not identity["revision"]:
-                identity = {**identity, "revision": actual_revision}
-                metrics.embedding_identity = identity
+            if actual_revision is None:
+                reject_reused()
+                missing = keys
+                logger.warning("event=embedding_revision_unavailable; cache reuse and persistence disabled")
+            identity = {**identity, "revision": actual_revision}
+            metrics.embedding_identity = identity
 
         def compute(items):
             nonlocal calculated_queries
@@ -186,8 +196,7 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
         calculated = compute(missing)
         if len({v.shape for v in vectors.values()}) != 1 and reused:
             # A partial cache must never mix incompatible dimensions.
-            vectors.clear()
-            reused.clear()
+            reject_reused()
             calculated += compute(keys)
         for vector in vectors.values():
             validate_vector(vector)

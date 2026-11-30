@@ -247,6 +247,7 @@ def setup_complete_pipeline(monkeypatch, empty=False, oversized_document=False):
     post.return_value.iter_lines.return_value = [json.dumps({
         **post.return_value.json.return_value, "done": True}).encode("utf-8")]
     encoder = Mock()
+    encoder._first_module.return_value.auto_model.config._commit_hash = "offline-test-revision"
     encoder.encode.side_effect = [np.array([[1., 0.]]), np.array([1., 0.])]
     factory = Mock(return_value=encoder)
     monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=factory))
@@ -638,3 +639,23 @@ def test_stream_cli_flushes_each_fragment(monkeypatch, evidence):
     assert output.flush.call_count >= 3
     written = "".join(call.args[0] for call in output.write.call_args_list)
     assert written.count("first second\n") == 1
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_embedding_export_identity_with_and_without_storage(monkeypatch, tmp_path, known):
+    identities = []
+    for index, no_cache in enumerate((False, True)):
+        _, factory = setup_complete_pipeline(monkeypatch)
+        factory.return_value._first_module.return_value.auto_model.config._commit_hash = (
+            "offline-test-revision" if known else None)
+        path = tmp_path / f"identity-{index}.json"
+        directory = tmp_path / f"cache-{index}"
+        monkeypatch.setattr(sys, "argv", ["main.py", "--mode", "document", "--protein", "ANXA2",
+            "--question", "q", "--abstracts-only", "--cache-dir", str(directory), "--export", str(path),
+            *(["--no-cache"] if no_cache else [])])
+        main.main()
+        identities.append(json.loads(path.read_text())["models"]["embeddings"])
+        if no_cache:
+            assert not directory.exists()
+    assert identities[0] == identities[1]
+    assert identities[0]["revision"] == ("offline-test-revision" if known else None)

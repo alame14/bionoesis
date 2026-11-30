@@ -434,7 +434,12 @@ BioNoesis is an early-stage research prototype.
 - The application cache has no size limit, automatic eviction, or secure-erasure
   guarantee. Expired entries persist until explicit clearing.
 - Warm embedding reuse checks the locally identifiable immutable revision, not
-  whether a newer remote revision exists. Unknown revisions are not reused.
+  whether a newer remote revision exists. Partial reuse requires a matching
+  observed loaded revision. Unknown loaded revisions cause full recomputation
+  without persistence; mismatches stop the run. Provenance is collected even with
+  `--no-cache`. Encoding contract v2 intentionally does not reuse older vectors.
+  The loaded transformer's reported commit is not a full attestation of every
+  encoder component or model file; real-model identification remains a V06 check.
 - SQLite failures fall back to live acquisition, not guaranteed offline operation.
 - Cold/warm timings are exploratory observations, not controlled speedup measures.
 

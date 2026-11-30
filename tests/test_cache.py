@@ -149,6 +149,7 @@ def passage(text="one"):
 
 def encoder(monkeypatch, dimension=2):
     fake = Mock()
+    fake._first_module.return_value.auto_model.config._commit_hash = "offline-test-revision"
     def encode(text, **kwargs):
         row = np.zeros(dimension, dtype=np.float32)
         row[0] = 1
@@ -202,6 +203,7 @@ def test_revision_change_never_mixes_vectors(tmp_path, monkeypatch):
     cache = LocalCache(CacheConfig(tmp_path))
     semantic_search("q", [passage()], None, cache=cache)
     monkeypatch.setattr(retrieval, "embedding_identity", lambda: {"name": "model", "revision": "other", "encoding": {}})
+    fake._first_module.return_value.auto_model.config._commit_hash = "other"
     fake.encode.reset_mock()
     semantic_search("q", [passage()], None, cache=cache)
     assert fake.encode.call_count == 2
@@ -257,7 +259,8 @@ def test_unknown_revision_is_identified_from_loaded_model_not_mutable_alias(tmp_
 
 
 def test_unknown_unidentifiable_revision_does_not_persist_vectors(tmp_path, monkeypatch):
-    encoder(monkeypatch)
+    fake, _ = encoder(monkeypatch)
+    fake._first_module.return_value.auto_model.config._commit_hash = None
     monkeypatch.setattr(retrieval, "embedding_identity", lambda: {"name": "model", "revision": None, "encoding": {}})
     cache = LocalCache(CacheConfig(tmp_path))
     result = semantic_search("q", [passage()], None, cache=cache)
@@ -292,6 +295,7 @@ def test_local_identity_resolution_is_lightweight_and_offline(monkeypatch):
     identity = resolve_local_embedding_identity()
     assert identity["revision"] == "immutable-commit"
     assert identity["encoding"]["max_seq_length"] == 512
+    assert identity["encoding"]["version"] == 2
     assert identity["encoding"]["torch"] == "test-version"
     lookup.assert_called_once_with(retrieval.EMBEDDING_MODEL, "config.json", revision="main")
 
@@ -306,4 +310,116 @@ def test_all_cached_dimensions_must_be_compatible(tmp_path, monkeypatch):
     fake.encode.reset_mock()
     semantic_search("q", [passage()], None, cache=cache)
     assert fake.encode.call_count == 2
+    cache.close()
+
+
+def test_known_local_but_unknown_loaded_revision_discards_partial_cache(tmp_path, monkeypatch):
+    fake, _ = encoder(monkeypatch)
+    fake._first_module.return_value.auto_model.config._commit_hash = "offline-test-revision"
+    metrics = RunMetrics()
+    cache = LocalCache(CacheConfig(tmp_path), metrics)
+    semantic_search("q", [passage()], None, cache=cache, metrics=metrics)
+    before = cache.connection.execute("SELECT key,payload FROM entries ORDER BY key").fetchall()
+    fake._first_module.return_value.auto_model.config._commit_hash = None
+    fake.encode.reset_mock()
+    metrics.cache_operations.clear()
+    metrics.avoided = dict.fromkeys(metrics.avoided, 0)
+    metrics.statistics["documentary"] = {}
+    semantic_search("new", [passage()], None, cache=cache, metrics=metrics)
+    assert metrics.embedding_identity["revision"] is None
+    assert fake.encode.call_args_list[0].args[0] == ["passage: one"]
+    assert metrics.avoided["passage_encodings"] == 0
+    assert metrics.cache_summary()["counters"]["passage_embedding"]["lookup_invalid"] == 1
+    assert before == cache.connection.execute("SELECT key,payload FROM entries ORDER BY key").fetchall()
+    assert not any(event["action"] == "write" for event in metrics.cache_operations)
+    cache.close()
+
+
+def test_known_local_unknown_loaded_revision_never_persists_cold(tmp_path, monkeypatch):
+    fake, _ = encoder(monkeypatch)
+    fake._first_module.return_value.auto_model.config._commit_hash = None
+    metrics = RunMetrics()
+    cache = LocalCache(CacheConfig(tmp_path), metrics)
+    semantic_search("q", [passage()], None, cache=cache, metrics=metrics)
+    assert metrics.embedding_identity["revision"] is None
+    assert not any(event["action"] == "write" for event in metrics.cache_operations)
+    cache.close()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_dimension_rejection_corrects_all_cache_hits(tmp_path, monkeypatch, partial):
+    fake, _ = encoder(monkeypatch)
+    metrics = RunMetrics()
+    cache = LocalCache(CacheConfig(tmp_path), metrics)
+    semantic_search("q", [passage()], None, cache=cache, metrics=metrics)
+    if partial:
+        encoder(monkeypatch, 3)
+    else:
+        identity = retrieval.embedding_identity()
+        cache.put("query_embedding", {"identity": identity, "text": "query: q"},
+                  vector_payload(np.array([1, 0, 0], dtype=np.float32)))
+    metrics.cache_operations.clear()
+    semantic_search("new" if partial else "q", [passage()], None, cache=cache, metrics=metrics)
+    assert not any(event["outcome"] == "hit" for event in metrics.cache_operations)
+    assert sum(event["outcome"] == "invalid" for event in metrics.cache_operations) == (1 if partial else 2)
+    cache.close()
+
+
+def test_provenance_without_cache_is_observed_from_loaded_encoder(monkeypatch, tmp_path):
+    fake, _ = encoder(monkeypatch)
+    fake._first_module.return_value.auto_model.config._commit_hash = "offline-test-revision"
+    metrics = RunMetrics()
+    cache = LocalCache(CacheConfig(tmp_path / "absent", enabled=False), metrics)
+    monkeypatch.setattr(cache, "open", Mock(side_effect=AssertionError("storage forbidden")))
+    semantic_search("q", [passage()], None, cache=cache, metrics=metrics)
+    assert metrics.embedding_identity["revision"] == "offline-test-revision"
+    assert not (tmp_path / "absent").exists()
+
+
+def test_legacy_encoding_contract_is_not_reused(tmp_path, monkeypatch):
+    fake, _ = encoder(monkeypatch)
+    identity = {"name": retrieval.EMBEDDING_MODEL, "revision": "offline-test-revision", "encoding": {"version": 2}}
+    monkeypatch.setattr(retrieval, "embedding_identity", lambda: identity)
+    cache = LocalCache(CacheConfig(tmp_path))
+    legacy = {**identity, "encoding": {"version": 1}}
+    for text, namespace in [("passage: one", "passage_embedding"), ("query: q", "query_embedding")]:
+        cache.put(namespace, {"identity": legacy, "text": text}, vector_payload(np.array([1, 0], dtype=np.float32)))
+    semantic_search("q", [passage()], None, cache=cache)
+    assert fake.encode.call_count == 2
+    cache.close()
+
+
+def test_partial_revision_mismatch_preserves_existing_cache(tmp_path, monkeypatch):
+    fake, _ = encoder(monkeypatch)
+    cache = LocalCache(CacheConfig(tmp_path))
+    semantic_search("q", [passage()], None, cache=cache)
+    before = cache.connection.execute("SELECT key,payload FROM entries ORDER BY key").fetchall()
+    fake.encode.reset_mock()
+    fake._first_module.return_value.auto_model.config._commit_hash = "other"
+    with pytest.raises(ValueError, match="immutable revision"):
+        semantic_search("new", [passage()], None, cache=cache)
+    fake.encode.assert_not_called()
+    assert before == cache.connection.execute("SELECT key,payload FROM entries ORDER BY key").fetchall()
+    cache.close()
+
+
+def test_no_cache_unknown_local_identity_uses_only_loaded_revision(monkeypatch):
+    encoder(monkeypatch)
+    monkeypatch.setattr(retrieval, "embedding_identity", lambda: {
+        "name": retrieval.EMBEDDING_MODEL, "revision": None, "encoding": {"version": 2}})
+    metrics = RunMetrics()
+    semantic_search("q", [passage()], None, metrics=metrics)
+    assert metrics.embedding_identity["revision"] == "offline-test-revision"
+
+
+def test_duplicate_passages_keep_actual_unique_compute_counts(tmp_path, monkeypatch):
+    encoder(monkeypatch)
+    metrics = RunMetrics()
+    metrics.statistics["documentary"] = {}
+    cache = LocalCache(CacheConfig(tmp_path), metrics)
+    semantic_search("q", [passage(), passage()], None, metrics=metrics, cache=cache)
+    assert metrics.statistics["documentary"]["passages_vectorized"] == 1
+    semantic_search("q", [passage(), passage()], None, metrics=metrics, cache=cache)
+    assert metrics.statistics["documentary"]["passages_vectorized"] == 0
+    assert metrics.statistics["documentary"]["passage_embeddings_reused"] == 2
     cache.close()

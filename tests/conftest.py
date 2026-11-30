@@ -22,7 +22,7 @@ def offline_measurements(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=unexpected_model))
     import retrieval
     monkeypatch.setattr(retrieval, "embedding_identity", lambda: {
-        "name": retrieval.EMBEDDING_MODEL, "revision": "offline-test-revision", "encoding": {"version": 1}})
+        "name": retrieval.EMBEDDING_MODEL, "revision": "offline-test-revision", "encoding": {"version": 2}})
     def unexpected_network(*args, **kwargs):
         raise AssertionError("Unexpected live network access in an offline test")
 
