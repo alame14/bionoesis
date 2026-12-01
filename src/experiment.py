@@ -38,7 +38,8 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
                       "used": hybrid.embeddings_used if hybrid is not None else bool(passages),
                       "revision": (metrics.embedding_identity or {}).get("revision") if metrics else None,
                       "encoding": (metrics.embedding_identity or {}).get("encoding") if metrics else None,
-                      "loaded": metrics.embedding_loaded if metrics else None}
+                      "loaded": metrics.embedding_loaded if metrics else None,
+                      "provenance": metrics.embedding_provenance if metrics else None}
     generation_metrics = None if result is None else {
         "total_duration_seconds": result.total_duration,
         "eval_count": result.eval_count, "eval_duration_seconds": result.eval_duration,

@@ -247,7 +247,9 @@ def setup_complete_pipeline(monkeypatch, empty=False, oversized_document=False):
     post.return_value.iter_lines.return_value = [json.dumps({
         **post.return_value.json.return_value, "done": True}).encode("utf-8")]
     encoder = Mock()
-    encoder._first_module.return_value.auto_model.config._commit_hash = "offline-test-revision"
+    from embedding_helpers import configure_encoder
+    import retrieval
+    configure_encoder(encoder, retrieval.embedding_identity())
     encoder.encode.side_effect = [np.array([[1., 0.]]), np.array([1., 0.])]
     factory = Mock(return_value=encoder)
     monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=factory))
@@ -646,8 +648,8 @@ def test_embedding_export_identity_with_and_without_storage(monkeypatch, tmp_pat
     identities = []
     for index, no_cache in enumerate((False, True)):
         _, factory = setup_complete_pipeline(monkeypatch)
-        factory.return_value._first_module.return_value.auto_model.config._commit_hash = (
-            "offline-test-revision" if known else None)
+        if not known:
+            factory.return_value._first_module.return_value.tokenizer.name_or_path = None
         path = tmp_path / f"identity-{index}.json"
         directory = tmp_path / f"cache-{index}"
         monkeypatch.setattr(sys, "argv", ["main.py", "--mode", "document", "--protein", "ANXA2",
@@ -658,4 +660,6 @@ def test_embedding_export_identity_with_and_without_storage(monkeypatch, tmp_pat
         if no_cache:
             assert not directory.exists()
     assert identities[0] == identities[1]
-    assert identities[0]["revision"] == ("offline-test-revision" if known else None)
+    from embedding_helpers import REVISION
+    assert identities[0]["revision"] == REVISION
+    assert identities[0]["provenance"]["loaded_verification"] == ("passed" if known else "unavailable")

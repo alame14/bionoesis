@@ -18,6 +18,7 @@ STAGES = (
     "document_preparation", "chunking", "embedding_model_loading",
     "passage_embeddings", "query_embedding", "semantic_selection",
     "context_selection", "context_and_prompt_building", "generation_call", "document_deduplication",
+    "embedding_identity_resolution", "embedding_loaded_verification",
 )
 
 
@@ -54,6 +55,7 @@ class RunMetrics:
         self.degradations = []
         self.deduplication = None
         self.embedding_identity = None
+        self.embedding_provenance = None
         self.embedding_loaded = False
         self.avoided = {"http_requests": 0, "passage_encodings": 0,
                         "query_encodings": 0, "embedding_model_loads": 0}

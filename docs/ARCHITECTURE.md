@@ -45,6 +45,7 @@ Retrieval failures propagate to the CLI rather than silently changing modes.
 | `src/direct.py` | Build and execute a prompt without retrieved evidence |
 | `src/europe_pmc.py` | Search Europe PMC; retrieve abstracts/available XML bodies; preserve publication metadata |
 | `src/retrieval.py` | Split text into passages; rank normalized E5 embeddings using NumPy |
+| `src/embedding_model.py` | Identify trusted local E5 snapshots and verify controlled local encoder loads |
 | `src/document.py` | Orchestrate document retrieval, embedding, selection, and document-only generation |
 | `src/uniprot.py` | Resolve a human protein and parse selected annotations with their field paths/evidence |
 | `src/graph.py` | Select complete annotations across categories and build a structured prompt |
@@ -292,7 +293,9 @@ duration before propagating the exception; failures do not produce a JSON export
 | `document_full_text_requests` | Sum of explicit full-text HTTP attempts; null when none are attempted |
 | `document_preparation` | Accumulated abstract/XML text parsing and document construction; excludes HTTP calls and search JSON decoding |
 | `chunking` | Passage construction using the existing splitter |
-| `embedding_model_loading` | Lazy Sentence Transformers import and encoder construction, including any internal downloads |
+| `embedding_identity_resolution` | Lightweight local snapshot resolution, configuration and file/link checks; no encoder import or weight reads |
+| `embedding_model_loading` | Lazy Sentence Transformers import and exact local snapshot construction; local files only, no remote code |
+| `embedding_loaded_verification` | Snapshot stability and loaded component/path/parameter coherence checks; null without a load |
 | `passage_embeddings` | Actual missing unique passage encode calls, including any necessary full recomputation |
 | `query_embedding` | Actual missing query encode calls |
 | `document_deduplication` | Identifier normalization, connected components, conflict checks and merged notices |
@@ -581,12 +584,22 @@ secure physical erasure. Ordinary storage errors disable the cache with an
 explicit warning and degradation record; maintenance failures remain failures.
 
 Embedding keys include the exact prefixed text, immutable locally identifiable
-model revision, encoding contract and relevant library versions. The encoder is
-loaded only when vectors are missing. An unidentified revision is never used to
-reuse vectors; if it remains unknown after loading, vectors are not persisted.
-Known revisions are passed explicitly to the loader. Partial-cache dimension
-incompatibility causes full recomputation rather than mixing vector spaces.
+model revision, encoding contract and relevant library versions. Contract v3
+resolves `config.json` through the local Hub cache (honoring the Sentence
+Transformers cache-folder override), retains its snapshot directory before
+dereferencing file symlinks, and validates the supported E5 component recipe.
+Only a complete BERT/XLM-R-tokenizer, mean-pooling, Normalize snapshot is supported;
+custom modules, adapters, redirected components and encoding-default overrides
+are rejected. Normalize does not require a persisted directory/configuration.
+Repository-local and Hub-wide shared blobs are supported; dangling links or
+targets outside the trusted Hub cache are rejected.
+The encoder is loaded only when vectors are missing, from the exact selected
+snapshot with local files only, remote code disabled and safetensors weights.
+Moving `main` after resolution does not change that load. Missing or unsupported
+snapshots fail explicitly, without default-architecture substitution or downloads.
 NumPy payloads are loaded without pickle and validated for shape/dtype/finiteness.
+Their dimension must match the identified transformer. Invalid cached vectors
+are rejected individually; compatible vectors can still be reused safely.
 No remote revision check is performed on a warm run. Explicit caller-provided
 encoders do not share the application embedding cache.
 
@@ -617,7 +630,7 @@ not produce partial experiment exports.
 |---|---|
 | `configuration.cache` | `enabled`, absolute `directory`, `refresh`, `ttl_seconds`, `allow_stale`, `format_version`; requested configuration even in direct mode |
 | `configuration.source_requests` | Policy name and effective source policies: total attempts, default delays, temporary HTTP statuses and Retry-After cap; null in direct mode |
-| `models.embeddings` | Existing `name/used`, plus `revision`, `encoding`, `loaded`; the entire block remains null outside documentary modes |
+| `models.embeddings` | Existing `name/used`, plus `revision`, `encoding`, `loaded`, and additive `provenance`; the entire block remains null outside documentary modes |
 | `retrieval.operations[]` | `operation_id`, `source`, `operation`, sanitized `endpoint/parameters`, `cache_key`, `cache_lookup`, actual `request_ids`, `outcome`, `data_origin`, `fetched_at`, `age_seconds`, `stale`, `content_sha256`, `duration_seconds`, measured `retry_wait_duration_seconds`, optional `unavailable_reason` |
 | `references[].provenance[]` | Operation ID, source, origin, original retrieval timestamp, age at use, stale flag and content hash; no source bodies |
 | Documentary reference additions | `identifiers` (normalized DOI/PMID/PMCID, null when absent), `source_records` (original notice IDs/URLs), `content_selection` (requested/selected/reason) |
@@ -641,27 +654,41 @@ Detailed stage, cache, HTTP and retry durations overlap their parent timers.
 `query_embeddings_calculated` counts actual query encode calls, including any
 recomputation. No embedding or source body is duplicated in metric records.
 
-The loaded transformer's available immutable revision is checked against the
-pinned identity before reuse of partial data. An unresolved branch alias is not
-re-read after loading and assumed to identify the loaded weights: only the
-loaded model's revision may establish the previously unknown identity.
-If the loaded revision is unknown, all read vectors are rejected for this run and
-all inputs are recomputed without persistence; the exported revision is null.
-Provenance resolution is independent of application storage, including `--no-cache`.
-Encoding contract v2 prevents reuse of vectors previously persisted without this
-verification. SQLite format and export schema remain unchanged. Rejected lookup
+After loading, snapshot file metadata/configurations are rechecked, together with
+the actual module structure, transformer/tokenizer paths, dimensions, pooling,
+normalization and encoding defaults. Both legacy pooling attributes and the
+ST 6 `pooling_mode`/`embedding_dimension` representation are checked. Transformers
+5.24 no longer retains `_commit_hash`; its absence is accepted when the controlled
+local-load proof succeeds. A contradictory reported commit still stops the run.
+Missing loaded-path evidence rejects all reused vectors and recomputes all inputs
+without persistence; the resolved revision remains provenance, not a claim that
+the loaded check succeeded. A contradiction raises before encoding/writing.
+Provenance is independent of application storage, including `--no-cache`.
+Contract v3 leaves v1/v2 entries untouched but never reuses or migrates them.
+SQLite format and export schema remain unchanged. Rejected lookup
 events become `invalid`, including dimensionally incompatible batches; avoided-work
 counts describe only actual reuse. Unique encode inputs and reused passage
 occurrences retain their separate counting conventions.
 
-The transformer commit reported by the loaded object is the available identity,
-not a cryptographic attestation of pooling/tokenizer files or the complete model.
-No remote check or additional encoder loading is performed solely for provenance.
+`models.embeddings.provenance` separates `method`, `snapshot_path`, `resolved`,
+`loaded_verification` (`not_performed`, `passed`, `unavailable`), and
+`vectors_reused_without_loading`. The integrity label is
+`trusted_cache_no_weight_hash`. Absolute machine paths and transient verification
+evidence are not part of cache keys. Identity-resolution time is measured even on
+a warm retrieval; loaded verification remains null without an actual load.
+
+**Trust boundary:** the Hub cache and installed libraries must be trusted and
+not modified during execution. File/link metadata detects ordinary changes, not
+arbitrary tampering. Neither blob names nor snapshot IDs are treated as a
+cryptographic attestation of their current bytes. Weights and tokenizer payloads
+are not read or hashed for identity, avoiding large warm-cache I/O. There is no
+remote check or additional encoder loading solely for provenance.
 Caller-provided encoders remain outside the shared E5 identity/cache contract.
 
 Cached vectors must be finite normalized float32 one-dimensional arrays. Incompatible
-cached shapes trigger recomputation, including an inconsistent fully populated
-cache. These checks do not replace real validation against installed models.
+cached shapes trigger recalculation of the rejected entries, including a fully
+populated cache with incorrect dimensions. These checks do not replace real
+validation against installed models.
 
 ### Bounded source requests and documentary decisions
 

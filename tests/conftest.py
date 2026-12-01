@@ -10,6 +10,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import instrumentation
+from embedding_helpers import snapshot_identity
 
 
 @pytest.fixture(autouse=True)
@@ -21,8 +22,8 @@ def offline_measurements(monkeypatch, tmp_path):
         raise AssertionError("Unexpected real encoder loading in an offline test")
     monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=unexpected_model))
     import retrieval
-    monkeypatch.setattr(retrieval, "embedding_identity", lambda: {
-        "name": retrieval.EMBEDDING_MODEL, "revision": "offline-test-revision", "encoding": {"version": 2}})
+    identity = snapshot_identity(tmp_path / "hub")
+    monkeypatch.setattr(retrieval, "embedding_identity", lambda: identity)
     def unexpected_network(*args, **kwargs):
         raise AssertionError("Unexpected live network access in an offline test")
 

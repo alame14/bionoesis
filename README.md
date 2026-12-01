@@ -428,18 +428,29 @@ BioNoesis is an early-stage research prototype.
 - Scientific accuracy and citation fidelity are not guaranteed.
 - Structured knowledge retrieval currently relies on UniProt annotations.
 - Retrieval and context selection strategies remain preliminary.
-- Live full-text retrieval has not yet been validated.
+- Live full-text retrieval has been observed; fallback after an actual failed
+  acquisition still requires complementary real-world validation.
 - Experimental evaluation is limited to an initial exploratory comparison.
 - External data sources and model revisions may affect reproducibility.
 - The application cache has no size limit, automatic eviction, or secure-erasure
   guarantee. Expired entries persist until explicit clearing.
-- Warm embedding reuse checks the locally identifiable immutable revision, not
-  whether a newer remote revision exists. Partial reuse requires a matching
-  observed loaded revision. Unknown loaded revisions cause full recomputation
-  without persistence; mismatches stop the run. Provenance is collected even with
-  `--no-cache`. Encoding contract v2 intentionally does not reuse older vectors.
-  The loaded transformer's reported commit is not a full attestation of every
-  encoder component or model file; real-model identification remains a V06 check.
+- Encoding contract v3 identifies a complete local E5 Hugging Face snapshot and
+  loads that exact directory with `local_files_only=True` and
+  `trust_remote_code=False`. It validates the supported Transformer/mean-pooling/
+  Normalize recipe, tokenizer configuration and loaded component coherence.
+  Missing `_commit_hash` is not itself a failure. A missing/incomplete or unsupported
+  snapshot fails explicitly; missing loaded-path evidence disables vector reuse
+  and persistence, while contradictions stop the run.
+  The Hub cache and installed libraries are trusted and must not be modified
+  during execution. These are identity/coherence checks, **not cryptographic
+  integrity checks**: weights are not hashed, and arbitrary in-place tampering
+  cannot be ruled out. Shared Hub blob symlinks are supported.
+  Complete warm reuse performs only lightweight local checks, without loading
+  the encoder or checking the remote branch. Old v1/v2 vectors remain stored but
+  are not reused or migrated; HTTP entries and the SQLite format are unchanged.
+  Schema 1.3 adds embedding provenance and separate identity-resolution and
+  loaded-verification timings, including with `--no-cache`. Real-model cold/warm
+  validation remains a complementary V06 activity.
 - SQLite failures fall back to live acquisition, not guaranteed offline operation.
 - Cold/warm timings are exploratory observations, not controlled speedup measures.
 

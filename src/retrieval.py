@@ -1,53 +1,30 @@
 """Document chunking and semantic retrieval adapted from WikiRAG."""
 
 from dataclasses import dataclass
-from importlib.metadata import version
 import io
 import logging
-from pathlib import Path
 
 import numpy as np
 
 from europe_pmc import Document
 from instrumentation import RunMetrics
 from cache import cache_key
+from embedding_model import EMBEDDING_MODEL, embedding_identity, cache_identity, verify_loaded_encoder
 
-EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
 logger = logging.getLogger("bionoesis.retrieval")
 
 
-def embedding_identity():
-    """Resolve an immutable local snapshot without importing an encoder or networking."""
-    from huggingface_hub import try_to_load_from_cache
-
-    config = try_to_load_from_cache(EMBEDDING_MODEL, "config.json", revision="main")
-    revision = Path(config).parent.name if isinstance(config, str) else None
-    return {"name": EMBEDDING_MODEL, "revision": revision,
-            "encoding": {"version": 2, "max_seq_length": 512, "normalize_embeddings": True,
-                         "convert_to_numpy": True, "dtype": "float32", "prefixes": ["passage: ", "query: "],
-                         "sentence_transformers": version("sentence-transformers"),
-                         "transformers": version("transformers"), "torch": version("torch"),
-                         "tokenizers": version("tokenizers")}}
-
-
 def load_encoder(identity, metrics):
+    if not identity or not identity.get("_snapshot"):
+        raise ValueError("A complete, identifiable local E5 snapshot is required")
     with metrics.stage("embedding_model_loading", sample_memory=True):
         from sentence_transformers import SentenceTransformer
 
-        options = {"revision": identity["revision"]} if identity and identity["revision"] else {}
-        encoder = SentenceTransformer(EMBEDDING_MODEL, **options)
+        encoder = SentenceTransformer(identity["_snapshot"], local_files_only=True, trust_remote_code=False,
+                                      backend="torch", model_kwargs={"use_safetensors": True})
         encoder.max_seq_length = 512
         metrics.embedding_loaded = True
         return encoder
-
-
-def loaded_revision(encoder):
-    """Inspect the loaded transformer, not a mutable local branch reference."""
-    try:
-        revision = encoder._first_module().auto_model.config._commit_hash
-    except (AttributeError, KeyError, IndexError):
-        return None
-    return revision if isinstance(revision, str) and revision else None
 
 
 def vector_payload(vector):
@@ -128,15 +105,22 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
     if not passages or top_k <= 0:
         return []
     metrics = metrics or RunMetrics()
-    identity = embedding_identity() if model is None else None
-    metrics.embedding_identity = identity
+    identity = None
+    if model is None:
+        with metrics.stage("embedding_identity_resolution"):
+            identity = embedding_identity()
+    metrics.embedding_identity = cache_identity(identity) if identity else None
+    metrics.embedding_provenance = {"method": "local_hf_snapshot" if identity else "caller_supplied",
+        "snapshot_path": identity.get("_snapshot") if identity else None,
+        "resolved": bool(identity and identity.get("_snapshot")), "loaded_verification": "not_performed",
+        "vectors_reused_without_loading": False, "integrity": "trusted_cache_no_weight_hash"}
     texts = [f"passage: {p.text}" for p in passages]
     query_text = f"query: {question}"
     keys = list(dict.fromkeys(texts + [query_text]))
     vectors = {}
 
     def descriptor(text):
-        return {"identity": identity, "text": text}
+        return {"identity": cache_identity(identity), "text": text}
 
     def namespace(text):
         return "query_embedding" if text == query_text else "passage_embedding"
@@ -146,7 +130,10 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
             entry, _ = cache.get(namespace(text), descriptor(text), expiring=False)
             if entry is not None:
                 try:
-                    vectors[text] = decode_vector(entry.payload)
+                    vector = decode_vector(entry.payload)
+                    if vector.size != identity["_dimension"]:
+                        raise ValueError("Cached embedding dimension contradicts the local snapshot")
+                    vectors[text] = vector
                 except (ValueError, TypeError, OSError, EOFError):
                     cache.reject_read(namespace(text), descriptor(text))
                     logger.warning("event=invalid_embedding key=%s", cache_key(descriptor(text)))
@@ -165,16 +152,15 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
     calculated_queries = 0
     if missing:
         model = model if model is not None else load_encoder(identity, metrics)
+        verified = False
         if identity:
-            actual_revision = loaded_revision(model)
-            if actual_revision and identity["revision"] and actual_revision != identity["revision"]:
-                raise ValueError("Loaded encoder does not match the requested immutable revision")
-            if actual_revision is None:
+            with metrics.stage("embedding_loaded_verification"):
+                verified = verify_loaded_encoder(model, identity)
+            metrics.embedding_provenance["loaded_verification"] = "passed" if verified else "unavailable"
+            if not verified:
                 reject_reused()
                 missing = keys
-                logger.warning("event=embedding_revision_unavailable; cache reuse and persistence disabled")
-            identity = {**identity, "revision": actual_revision}
-            metrics.embedding_identity = identity
+                logger.warning("event=embedding_identity_unverified; cache reuse and persistence disabled")
 
         def compute(items):
             nonlocal calculated_queries
@@ -200,17 +186,20 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
             calculated += compute(keys)
         for vector in vectors.values():
             validate_vector(vector)
+            if identity and vector.size != identity["_dimension"]:
+                raise ValueError("Encoded vector dimension contradicts the local snapshot")
         if len({v.shape for v in vectors.values()}) != 1:
             raise ValueError("Incompatible embedding dimensions")
-        if cache is not None and identity and identity["revision"]:
+        if cache is not None and identity and verified:
             for text in keys:
                 if text not in reused:
                     cache.put(namespace(text), descriptor(text), vector_payload(vectors[text]))
         elif cache is not None:
-            logger.warning("event=embedding_revision_unavailable; vectors not persisted")
+            logger.warning("event=embedding_identity_unverified; vectors not persisted")
     else:
         calculated = 0
         metrics.avoided["embedding_model_loads"] += int(model is None)
+        metrics.embedding_provenance["vectors_reused_without_loading"] = model is None
     metrics.avoided["passage_encodings"] += sum(text in reused for text in texts)
     metrics.avoided["query_encodings"] += int(query_text in reused)
     if metrics.statistics["documentary"] is not None:

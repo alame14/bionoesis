@@ -205,6 +205,9 @@ def test_real_document_orchestration_with_fake_encoder(monkeypatch):
     monkeypatch.setattr(europe_pmc.requests, "get", Mock(return_value=response({
         "resultList": {"result": [{"id": "1", "abstractText": "alpha beta gamma delta"}]}})))
     encoder = Mock()
+    from embedding_helpers import configure_encoder
+    import retrieval
+    configure_encoder(encoder, retrieval.embedding_identity())
     encoder.encode.side_effect = [np.array([[1.0, 0.0]]), np.array([1.0, 0.0])]
     factory = Mock(return_value=encoder)
     monkeypatch.setitem(__import__("sys").modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=factory))
