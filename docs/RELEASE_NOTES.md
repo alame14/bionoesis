@@ -1,7 +1,9 @@
-# v0.1.2 — REST API candidate
+# v0.1.2 — Local REST API
 
-This is a locally prepared candidate, not a declaration of publication or completed
-real-world validation. Release approval, tags and publication remain human actions.
+Technical and experimental validation is complete, with one minor observation
+reservation and the earlier validation reservations retained below. This document
+does not declare publication: release approval, tags and publication remain human
+actions.
 
 ## Added
 
@@ -34,26 +36,48 @@ does not establish real-service cancellation or a total shutdown deadline.
 - No Replay provider, Docker deployment, web interface, RDF/SPARQL or remote LLM
   implementation is included.
 
-## Validation scope and remaining review
+## Validation results and scope
 
-Automated tests use synthetic HTTP transports and encoders. They validate software
-behavior, not live-source availability, scientific correctness, actual browser/TCP
-buffering, memory safety of real models or Ollama-side cancellation. The current
-phase includes no real experiment, model download or private campaign tooling.
+The completed validation reports:
 
-Independent review should concentrate on ASGI/thread cancellation races, worker
-ownership of admission and connections, recursive public-field projection, metric
-boundaries and CLI/export compatibility. A later authorized real-world campaign
-must examine the four modes, progressive output, actual disconnect chronology,
-Ollama logs, repeated-process memory behavior and operational configuration.
-Those activities require a separately designed protocol; no campaign is supplied.
+- **732 passing application tests**.
+- **11 scenarios validated and one validated with a minor reservation**.
+- All four REST modes validated with real services, together with streaming,
+  exclusive admission, cache behavior and CLI compatibility.
+- Effective Ollama-side cancellation corroborated by server logs during the
+  cancellation scenario.
+- No application failure observed.
+
+The minor reservation concerns only the concurrent-rejection window after an
+early client disconnect: this window was not observed. It does not represent an
+observed application failure, but that timing-specific live observation remains
+inconclusive. Exclusive admission is otherwise validated; the reservation is not
+silently treated as full coverage of that chronology.
+
+Automated tests use synthetic HTTP transports and encoders. The real-world
+campaign complements them without establishing scientific correctness, universal
+browser/TCP buffering behavior, memory safety on all hardware or guaranteed
+Ollama-side cancellation. The cancellation observation applies to the tested
+conditions, not every server version or interruption. Raw experimental outputs,
+private validation artifacts and logs are not included in this public summary.
+
+## Remaining limitations and earlier reservations
 
 Cancellation is cooperative and has no hard latency/shutdown deadline. Admission
 is process-local and does not coordinate other CLI/server/Ollama clients. There is
 no authentication, request queue, partial-result persistence or automatic recovery
 from an uninterruptible native call. The event-buffer bound is not an overall
-memory cap. Existing reservations concerning real full-text fallback and fresh E5
-installation remain separate, not silently closed by these tests.
+memory cap. No controlled performance gain or scientific answer-quality improvement
+is claimed.
+
+The reservations retained from v0.1.1 remain open:
+
+- Abstract fallback after an unsuccessful full-text acquisition is covered by
+  simulated tests but has not been observed in real conditions. Successful live
+  full-text retrieval does not close this reservation.
+- E5 installation in a fresh environment is documented but has not been
+  experimentally verified. Validated cold/warm reuse does not establish a fresh
+  installation check.
 
 See [API reference](API.md), [architecture](ARCHITECTURE.md) and the
 [README](../README.md) for launch instructions and detailed guarantees.

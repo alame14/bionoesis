@@ -287,6 +287,13 @@ Three different events must not be conflated:
 3. **Ollama stops:** closing our HTTP response may cancel server computation, but
    this is not guaranteed by this application or by offline tests.
 
+The completed v0.1.2 real-world campaign corroborated Ollama-side cancellation
+with server logs under the tested conditions; this is not a general guarantee.
+The concurrent-rejection window after an early disconnect was not observed and
+remains a minor validation reservation, not an observed application failure.
+See the [release notes](RELEASE_NOTES.md) for the validation summary and retained
+limitations.
+
 Checkpoints exist before stages/attempts, between document acquisitions, around
 encoding, during stream event processing and on publication. Retry waits are
 interruptible; cancellation never enables a retry or stale-cache fallback. Source

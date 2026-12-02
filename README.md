@@ -6,9 +6,10 @@ BioNoesis is an exploratory research prototype for question answering about huma
 It combines scientific literature from Europe PMC, structured biological knowledge from UniProt, semantic retrieval, and local language model inference.
 The project aims to investigate how different retrieval strategies influence answer quality, source grounding, and computational efficiency.
 
-The v0.1.2 REST API candidate adds a local FastAPI service alongside the CLI.
-Automated offline validation does not replace the separate real-world API campaign,
-independent review, or human publication approval.
+Version v0.1.2 adds a local FastAPI service alongside the CLI. Technical and
+real-world validation is complete, with one minor observation reservation and
+the earlier validation reservations retained. Publication remains a human decision.
+See the [release notes](docs/RELEASE_NOTES.md) for the validation scope and limits.
 
 ## Available modes
 
@@ -328,8 +329,9 @@ Invalid JSON/events, in-stream Ollama errors (including after HTTP 200), and a
 stream ending without `done: true` stop the run with an error. Ctrl+C closes the
 response and exits 130. Previously displayed text can remain on the terminal, but
 no partial result or experiment JSON is saved. Closing the client connection does
-**not establish whether Ollama stops computation**; that behavior requires manual
-observation with the installed server version. Technical logs stay on stderr and
+**not establish whether Ollama stops computation**. Ollama-side cancellation was
+corroborated by server logs during the v0.1.2 API campaign, but is not guaranteed
+for every interruption or server version. Technical logs stay on stderr and
 may visually interleave with streamed stdout in a shared terminal.
 
 Requests timeouts govern connection/read inactivity, not an overall generation
@@ -471,9 +473,14 @@ disconnects, back-pressure, exclusive admission and resource cleanup; an isolate
 process test forbids model imports and network access during lightweight endpoint
 checks. Local-process Uvicorn tests use loopback HTTP, synthetic work and simulated
 blocked output to verify graceful shutdown and worker-owned SQLite cleanup.
-These do not replace a real Ollama/source campaign or establish
-scientific answer quality. Fresh installation of the E5 model remains a separate
-check; tests never download it.
+The completed v0.1.2 validation reports 732 passing application tests and a
+real-world campaign covering all four REST modes, streaming, exclusive admission,
+cache behavior and CLI compatibility, with no application failure observed.
+Eleven scenarios were validated and one validated with a minor reservation: the
+concurrent-rejection window after an early disconnect was not observed.
+These checks do not establish scientific answer quality or guarantees beyond
+the observed conditions. Fresh installation of the E5 model remains a separate
+check; tests never download it. See the [release notes](docs/RELEASE_NOTES.md).
 
 ## Current limitations
 
@@ -504,7 +511,7 @@ BioNoesis is an early-stage research prototype.
   are not reused or migrated; HTTP entries and the SQLite format are unchanged.
   Schema 1.3 adds embedding provenance and separate identity-resolution and
   loaded-verification timings, including with `--no-cache`. Real-model cold/warm
-  validation remains a complementary V06 activity.
+  reuse has been validated; installation in a fresh E5 environment remains unverified.
 - SQLite failures fall back to live acquisition, not guaranteed offline operation.
 - Cold/warm timings are exploratory observations, not controlled speedup measures.
 - API concurrency is process-local; additional server workers, independent CLI
@@ -524,7 +531,7 @@ decision-making.
 
 - [Architecture and maintenance guide](docs/ARCHITECTURE.md)
 - [REST API contracts and configuration](docs/API.md)
-- [v0.1.2 candidate release notes](docs/RELEASE_NOTES.md)
+- [v0.1.2 release notes](docs/RELEASE_NOTES.md)
 - [Exploratory experiments and limitations](docs/EXPERIMENTS.md)
 
 ## License
