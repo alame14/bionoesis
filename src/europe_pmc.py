@@ -136,6 +136,7 @@ def retrieve_documents(
                 metrics.deduplication["duplicates_removed"], len(records))
     documents = []
     for record in records:
+        metrics.checkpoint()
         document_provenance = [provenance(search_operation)]
         with metrics.stage("document_preparation"):
             identifier = record.get("id", "")

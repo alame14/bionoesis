@@ -18,6 +18,7 @@ Do not expose this service publicly without a separate security design.
 | GET | `/api/v1/health` | Process liveness and busy state, without dependency checks |
 | GET | `/api/v1/capabilities` | Configured modes, models, request schema and parameter applicability |
 | POST | `/api/v1/query` | Complete experiment result |
+| POST | `/api/v1/query/stream` | Progress and generation as NDJSON events |
 
 Health and capabilities never contact Ollama or knowledge sources, open the
 application cache, resolve E5, or initialize an encoder. Configured model names
@@ -135,3 +136,94 @@ clients. More workers bypass that process-local guarantee and are unsupported.
 Memory metrics describe sampled RSS of the whole Python server process, including
 resident libraries/allocators. They are neither transient peaks nor exclusive
 per-experiment allocations, and do not profile Ollama or GPU memory.
+
+## Streaming protocol
+
+`POST /api/v1/query/stream` accepts exactly the same request schema as `/query`.
+It returns UTF-8 `application/x-ndjson`: **one complete JSON object per line**.
+The OpenAPI response schema describes an individual record, not a single JSON
+document wrapping the whole stream. The stream is not SSE and has no automatic
+reconnect, replay, resumable event history or percentage completion.
+
+Every event has `event_schema_version: "1.0"`, `type`, `experiment_id`, strictly
+increasing `sequence` starting at 1, UTC `timestamp`, and typed `data`:
+
+| Event | `data` |
+|---|---|
+| `started` | Mode and API/result contract versions |
+| `progress` | Stage, `started`/`finished`, optional measured occurrence duration and outcome |
+| `chunk` | Exact nonempty response `text`, including whitespace |
+| `completed` | The same complete response envelope/schema as `/query` |
+| `error` | Error response envelope plus the corresponding `http_status` |
+
+`started` is sent before the worker starts preflight. Progress follows real
+instrumented boundaries, including preflight, protein resolution, acquisition,
+chunking, conditional embedding work, context construction and generation.
+Stages may nest and repeat; cached work may skip stages. A finished event reports
+that occurrence's inclusive duration, whereas final stage metrics accumulate
+occurrences. Do not sum parent and child timings. There are no invented progress
+percentages or events pretending an unused encoder was loaded.
+
+The order is `started`, progress/chunks, then exactly one terminal event for a
+normally delivered stream: `completed` **or** `error`. Generation starts after
+retrieval; no chunks precede generation. There can be zero chunks for no evidence
+or a valid empty generated answer. Concatenating chunks without separators yields
+the final answer. A final Ollama event can itself contain a last text fragment.
+
+`completed.data` uses the same builder, projection and validation as `/query`.
+Independent real generations need not have identical text or timings. In streaming
+mode `configuration.generation.stream` is true; TTFT remains the original
+Ollama-client approximation, not the browser's first-byte or first-token latency.
+Preflight stays outside pipeline time. Progress callbacks, buffering and output
+back-pressure can extend application durations; these are not pure model times.
+
+Invalid requests, disallowed models, busy admission and server shutdown return a
+normal JSON error with HTTP 422/409/503 **before** the stream opens. After HTTP 200
+has been sent, a dependency or pipeline failure is an `error` event; the HTTP
+status cannot be replaced. EOF without a terminal event is not success. Chunks
+preceding an error are provisional text, never an accepted completed result.
+
+The bridge is bounded in event count (`BIONOESIS_STREAM_BUFFER_SIZE`, default 64).
+If the worker cannot publish an event within `BIONOESIS_STREAM_PUT_TIMEOUT`
+(default 5 seconds), output is cancelled with `output_blocked`. The same deadline
+bounds waiting to send `started` before beginning work. No fragments are silently
+dropped to pretend success. If transport cannot accept output, the error event
+itself may be undeliverable; consult server logs. The bound does not limit the
+engine's own source bodies, model memory, or full reconstructed answer size.
+
+Clients must decode incrementally across arbitrary transport/UTF-8 boundaries and
+retain incomplete lines between reads. ASGI sends, TCP packets and browser read
+chunks are not guaranteed to match NDJSON record boundaries. There are no heartbeat
+records; a silent retrieval/encoding interval is not a completed or failed stream.
+
+## Disconnects, cancellation and shutdown
+
+Three different events must not be conflated:
+
+1. **HTTP disconnect:** the response adapter detects ASGI `http.disconnect` or its
+   own task cancellation and requests cancellation of its experiment.
+2. **BioNoesis stops:** the owning calculation thread notices a cooperative
+   checkpoint, unwinds, closes its resources and finishes. Until then, capacity
+   remains occupied and both POST endpoints reject further experiments.
+3. **Ollama stops:** closing our HTTP response may cancel server computation, but
+   this is not guaranteed by this application or by offline tests.
+
+Checkpoints exist before stages/attempts, between document acquisitions, around
+encoding, during stream event processing and on publication. Retry waits are
+interruptible; cancellation never enables a retry or stale-cache fallback. Source
+and generation HTTP responses and SQLite connections are closed in their owning
+worker, not forcibly closed from the ASGI thread.
+
+An in-progress native encode/load or blocking Requests call is not immediately
+interruptible. Requests timeouts govern connection/read inactivity, not total
+duration: a trickling response can outlive that timeout. Cancellation therefore
+has **no strict latency guarantee**. In non-streaming generation, Requests may
+already be consuming the body before returning control. Health and capabilities
+do not wait for the calculation, but their response time is not a real-time SLA.
+
+On disconnect, there is no promise of a deliverable terminal event, saved partial
+result or automatic export. Logs correlate the disconnect and eventual outcome by
+experiment ID. Shutdown stops admissions, signals cancellation and waits for real
+worker cleanup; it does not kill a stuck thread, alter swap or terminate Ollama.
+A persistent native/network stall can require operator intervention. No fixed
+shutdown deadline or proof of Ollama task termination is claimed.

@@ -89,6 +89,7 @@ def generate_answer(
     if max_tokens <= 0:
         raise ValueError("max_tokens must be positive")
     metrics = metrics or RunMetrics()
+    metrics.checkpoint()
     with metrics.stage("generation_call", sample_memory=True):
         return _generate(prompt, model, language, timeout, max_tokens, context, metrics, stream, on_chunk,
                          endpoint or OLLAMA_URL)
@@ -102,6 +103,7 @@ def _generate(prompt, model, language, timeout, max_tokens, context, metrics, st
 
     def send():
         nonlocal request_start
+        metrics.checkpoint()
         request_start = time.perf_counter()
         return requests.post(
             endpoint,
@@ -150,7 +152,14 @@ def _read_stream(response, request_start, metrics, on_chunk):
     ttft = None
     # A one-byte read size avoids Requests' default 512-byte line buffering.
     # iter_lines still reconstructs complete lines before JSON/UTF-8 decoding.
-    for line in response.iter_lines(chunk_size=1):
+    lines = iter(response.iter_lines(chunk_size=1))
+    while True:
+        metrics.checkpoint()
+        try:
+            line = next(lines)
+        except StopIteration:
+            break
+        metrics.checkpoint()
         if not line:
             continue
         try:
@@ -182,6 +191,7 @@ def _read_stream(response, request_start, metrics, on_chunk):
                 on_chunk(fragment)
         if done:
             return data, "".join(fragments), ttft
+    metrics.checkpoint()
     raise IncompleteGenerationStream("Generation stream ended before done=true")
 
 

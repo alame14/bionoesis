@@ -6,7 +6,7 @@ import requests
 
 from api.schemas import APIError, ErrorResponse, QueryResponse, QueryResult
 from errors import ContextBudgetError, EmbeddingUnavailable, ModelUnavailable, ProteinResolutionError
-from execution import ExecutionCancelled
+from execution import ExecutionCancelled, OutputBlocked
 from llm import (IncompleteGenerationStream, InvalidGenerationEvent,
                  InvalidGenerationJSON, OllamaGenerationError)
 from logging_config import LoggingFailure
@@ -62,6 +62,9 @@ def present_error(error, metrics, experiment_id):
     elif isinstance(error, ModelUnavailable):
         status, code, message = 503, "model_unavailable", "The selected generation model is not installed."
         source = "Ollama"
+    elif isinstance(error, OutputBlocked):
+        status, code, message = 503, "output_blocked", "The output consumer is not accepting events."
+        source = None
     elif isinstance(error, ExecutionCancelled):
         status, code, message = 503, "execution_cancelled", "Experiment execution was cancelled."
         source = None

@@ -7,6 +7,10 @@ class ExecutionCancelled(RuntimeError):
     """The owner requested that execution stop at its next safe checkpoint."""
 
 
+class OutputBlocked(ExecutionCancelled):
+    """A bounded output channel could not accept an event before its deadline."""
+
+
 class RunControl:
     """Never attempt to kill a thread or close another thread's HTTP connection."""
 
@@ -15,6 +19,10 @@ class RunControl:
 
     def cancel(self):
         self._cancelled.set()
+
+    @property
+    def cancelled(self):
+        return self._cancelled.is_set()
 
     def checkpoint(self):
         if self._cancelled.is_set():

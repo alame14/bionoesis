@@ -64,6 +64,7 @@ def retry_after(value):
 def request_source(source, operation, endpoint, params, timeout, metrics, stage):
     """Run bounded transport retries only; parsing and cache policy live above it."""
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        metrics.checkpoint()
         response = None
         transport_error = None
         try:
@@ -73,6 +74,14 @@ def request_source(source, operation, endpoint, params, timeout, metrics, stage)
                     else requests.get(endpoint, timeout=timeout), parameters=params, attempt=attempt)
         except requests.RequestException as error:
             transport_error = error
+        except BaseException:
+            # A stage observer may cancel after receipt but before the caller owns it.
+            if response is not None:
+                try:
+                    response.close()
+                except BaseException:
+                    pass
+            raise
         trace = metrics.external_requests[-1]
         status = trace["status_code"]
         temporary = temporary_failure(transport_error) if transport_error is not None else status in RETRY_STATUSES
@@ -103,7 +112,10 @@ def request_source(source, operation, endpoint, params, timeout, metrics, stage)
             raise requests.HTTPError("Temporary source failure", response=response)
         start = time.perf_counter()
         try:
-            time.sleep(delay)
+            if metrics.control is None:
+                time.sleep(delay)
+            else:
+                metrics.control.wait(delay)
         finally:
             elapsed = time.perf_counter() - start
             trace["retry_wait_duration_seconds"] = elapsed
@@ -113,6 +125,7 @@ def request_source(source, operation, endpoint, params, timeout, metrics, stage)
 def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None, metrics=None, xml=False):
     """Cache only validated source payloads; retain an operation even on a cache hit."""
     metrics = metrics or RunMetrics()
+    metrics.checkpoint()
     start = time.perf_counter()
     endpoint, params = safe_request_description(source, endpoint, params)
     descriptor = {"version": 1, "source": source, "method": "GET", "endpoint": endpoint,
@@ -173,6 +186,7 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
                                    source, entry.age_seconds, record["operation_id"])
                     return value, record
                 raise
+            metrics.checkpoint()
             if source == "UniProt" and operation == "protein_entry" and response.status_code == 404:
                 raise ProteinResolutionError("No UniProt entry found for the supplied accession.")
             if xml and response.status_code in (403, 404):

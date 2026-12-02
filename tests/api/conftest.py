@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from api.app import create_app
 from embedding_helpers import configure_encoder
+from execution import RunControl
 from llm import DEFAULT_MODEL
 from settings import ServerSettings
 
@@ -32,6 +33,7 @@ def pipeline(monkeypatch):
     import sys
     monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=factory))
     monkeypatch.setattr(source_client.time, "sleep", Mock())
+    monkeypatch.setattr(RunControl, "wait", lambda control, seconds: control.checkpoint())
     state = SimpleNamespace(
         entry={"primaryAccession": "P07355", "organism": {"taxonId": 9606, "scientificName": "Homo sapiens"},
                "genes": [{"geneName": {"value": "ANXA2"}}], "entryType": "UniProtKB reviewed (Swiss-Prot)",

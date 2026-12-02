@@ -437,3 +437,60 @@ class CapabilitiesResponse(PublicModel):
     streaming: StreamingCapability
     request_schema: dict[str, JsonValue]
     parameter_applicability: dict[str, list[Mode]]
+
+
+class StageProgress(PublicModel):
+    stage: str
+    state: Literal["started", "finished"]
+    duration_seconds: Duration | None = None
+    outcome: Literal["returned", "error_or_interruption"] | None = None
+
+
+class StreamEnvelope(PublicModel):
+    event_schema_version: Literal["1.0"] = "1.0"
+    experiment_id: str
+    sequence: Annotated[int, Field(strict=True, ge=1)]
+    timestamp: str
+
+
+class StartedData(PublicModel):
+    mode: Mode
+    api_version: Literal["1"] = "1"
+    result_schema_version: Literal["1.0"] = "1.0"
+
+
+class StartedEvent(StreamEnvelope):
+    type: Literal["started"]
+    data: StartedData
+
+
+class ProgressEvent(StreamEnvelope):
+    type: Literal["progress"]
+    data: StageProgress
+
+
+class ChunkData(PublicModel):
+    text: str
+
+
+class ChunkEvent(StreamEnvelope):
+    type: Literal["chunk"]
+    data: ChunkData
+
+
+class CompletedEvent(StreamEnvelope):
+    type: Literal["completed"]
+    data: QueryResponse
+
+
+class StreamErrorData(ErrorResponse):
+    http_status: Annotated[int, Field(strict=True, ge=400, le=599)]
+
+
+class ErrorEvent(StreamEnvelope):
+    type: Literal["error"]
+    data: StreamErrorData
+
+
+StreamEvent = Annotated[StartedEvent | ProgressEvent | ChunkEvent | CompletedEvent | ErrorEvent,
+                        Field(discriminator="type")]

@@ -86,7 +86,19 @@ def run_query(options: QueryOptions, metrics: RunMetrics, experiment_id: str, *,
     """Own preflight, dispatch and per-run resources; never display or exit."""
     if options.mode not in MODES:
         raise ValueError("Unsupported query mode")
-    preflight(options, metrics)
+    metrics.checkpoint()
+    metrics.progress("preflight", "started")
+    try:
+        preflight(options, metrics)
+    finally:
+        pending_error = sys.exc_info()[0] is not None
+        try:
+            metrics.progress("preflight", "finished", duration_seconds=metrics.preflight_duration,
+                             outcome="error_or_interruption" if pending_error else "returned")
+        except Exception:
+            if not pending_error:
+                raise
+    metrics.checkpoint()
     logger.info("Starting pipeline.")
     passages, structured, hybrid_context = [], None, None
     pipeline_start = time.perf_counter()
@@ -143,5 +155,6 @@ def run_query(options: QueryOptions, metrics: RunMetrics, experiment_id: str, *,
             except LoggingFailure:
                 if not pending_error:
                     raise
+    metrics.checkpoint()
     return RunOutcome(options, result, passages, structured, hybrid_context,
                       duration, timestamp, metrics, experiment_id)

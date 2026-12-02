@@ -42,7 +42,9 @@ def safe_request_description(source, endpoint, parameters):
 class RunMetrics:
     """Retain measurements, not evidence or request/response payloads."""
 
-    def __init__(self):
+    def __init__(self, *, control=None, on_progress=None):
+        self.control = control
+        self.on_progress = on_progress
         self.stage_durations = dict.fromkeys(STAGES)
         self.statistics = {"documentary": None, "structured": None}
         self.external_requests = []
@@ -60,6 +62,16 @@ class RunMetrics:
         self.avoided = {"http_requests": 0, "passage_encodings": 0,
                         "query_encodings": 0, "embedding_model_loads": 0}
         self.retry_wait_duration = None
+
+    def checkpoint(self):
+        """Optional execution control; standalone/CLI metric semantics stay unchanged."""
+        if self.control is not None:
+            self.control.checkpoint()
+
+    def progress(self, stage, state, *, duration_seconds=None, outcome=None):
+        if self.on_progress is not None:
+            self.on_progress({"stage": stage, "state": state,
+                              "duration_seconds": duration_seconds, "outcome": outcome})
 
     def degrade(self, kind, source=None, operation_id=None, reason=None, fetched_at=None, age_seconds=None):
         self.degradations.append({"kind": kind, "source": source, "operation_id": operation_id,
@@ -84,6 +96,8 @@ class RunMetrics:
     @contextmanager
     def stage(self, name, sample_memory=False):
         """Accumulate inclusive elapsed time, including failed attempts."""
+        self.checkpoint()
+        self.progress(name, "started")
         start = time.perf_counter()
         logger.info("event=stage_started stage=%s", name)
         try:
@@ -97,7 +111,11 @@ class RunMetrics:
                             "error_or_interruption" if pending_error else "returned")
                 if sample_memory:
                     self.sample_memory(name + "_end")
-            except LoggingFailure:
+                self.progress(name, "finished", duration_seconds=elapsed,
+                              outcome="error_or_interruption" if pending_error else "returned")
+                if not pending_error:
+                    self.checkpoint()
+            except Exception:
                 if not pending_error:
                     raise
 
@@ -149,14 +167,16 @@ class RunMetrics:
         request_logger.info("event=request_started request_id=%s source=%s operation=%s attempt=%s",
                             request_id, source, operation, attempt)
         request_logger.debug("event=request_parameters request_id=%s endpoint=%s parameters=%s",
-                             request_id, endpoint, parameters)
+                              request_id, endpoint, parameters)
         start = time.perf_counter()
+        response = None
         try:
             response = call()
             record["status_code"] = response.status_code if isinstance(response.status_code, int) else None
             if consume is None:
                 return response
             try:
+                self.checkpoint()
                 return consume(response)
             finally:
                 pending_error = sys.exc_info()[0] is not None
@@ -167,6 +187,11 @@ class RunMetrics:
                         raise
         except BaseException as error:
             record["error_type"] = type(error).__name__
+            if consume is None and response is not None:
+                try:
+                    response.close()
+                except BaseException:
+                    pass
             raise
         finally:
             record["duration_seconds"] = time.perf_counter() - start
@@ -175,6 +200,13 @@ class RunMetrics:
                 request_logger.info("event=request_finished request_id=%s status_code=%s error_type=%s duration_seconds=%.6f",
                                     request_id, record["status_code"], record["error_type"], record["duration_seconds"])
             except LoggingFailure:
+                # Without consume(), the caller owns the response only after this
+                # function actually returns. A final-log failure prevents transfer.
+                if consume is None and response is not None and not pending_error:
+                    try:
+                        response.close()
+                    except BaseException:
+                        pass
                 if not pending_error:
                     raise
 

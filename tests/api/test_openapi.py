@@ -17,3 +17,15 @@ def test_openapi_contract(client, pipeline):
     assert request["properties"]["max_tokens"]["maximum"] == 4096
     assert "directory" not in schema["components"]["schemas"]["CacheConfiguration"]["properties"]
     assert not pipeline.get_calls
+
+
+def test_stream_openapi_documents_ndjson_event_union_and_json_admission_errors(client):
+    schema = client.get("/openapi.json").json()
+    stream = schema["paths"]["/api/v1/query/stream"]["post"]
+    assert "application/x-ndjson" in stream["responses"]["200"]["content"]
+    events = stream["responses"]["200"]["content"]["application/x-ndjson"]["schema"]
+    assert len(events["oneOf"]) == 5
+    assert events["discriminator"]["propertyName"] == "type"
+    for code in ("409", "422", "503"):
+        assert set(stream["responses"][code]["content"]) == {"application/json"}
+    assert schema["components"]["schemas"]["CompletedEvent"]["properties"]["data"]["$ref"].endswith("QueryResponse")

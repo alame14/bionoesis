@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 import logging
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -13,7 +13,8 @@ from starlette.exceptions import HTTPException
 
 from api.presenters import error_response, present_error, present_result
 from api.runner import ExperimentBusy, ExperimentRunner, ServerClosing
-from api.schemas import CapabilitiesResponse, ErrorResponse, QueryRequest, QueryResponse
+from api.schemas import CapabilitiesResponse, ErrorResponse, QueryRequest, QueryResponse, StreamEvent
+from api.transport import EVENT_TYPES, EventChannel, ExperimentResponse, NDJSONResponse, stream_event_schema
 from application import run_query
 from instrumentation import RunMetrics
 from logging_config import LoggingFailure, close_logging, configure_logging
@@ -24,11 +25,17 @@ logger = logging.getLogger("bionoesis.api")
 ERROR_RESPONSES = {code: {"model": ErrorResponse} for code in (409, 422, 500, 502, 503, 504)}
 
 
-def execute_query(options, experiment_id, *, on_chunk=None, metrics=None):
+def execute_query(options, experiment_id, *, control=None, channel=None):
     """Validate and serialize inside the owning worker, including failure payloads."""
-    metrics = metrics if metrics is not None else RunMetrics()
+    metrics = RunMetrics(control=control, on_progress=(
+        (lambda data: channel.publish(control, "progress", data)) if channel is not None else None))
     try:
+        if channel is not None:
+            channel.wait_started(control)
+        on_chunk = ((lambda text: channel.publish(control, "chunk", {"text": text}))
+                    if channel is not None else None)
         outcome = run_query(options, metrics, experiment_id, on_chunk=on_chunk)
+        metrics.checkpoint()
         return JSONResponse(present_result(outcome).model_dump(mode="json"))
     except (Exception, SystemExit) as error:
         try:
@@ -45,7 +52,7 @@ def capabilities(settings):
         modes=[{"mode": mode, "sources": list(sources)} for mode, sources in MODE_SOURCES.items()],
         languages=list(LANGUAGES), default_model=settings.default_model,
         allowed_models=list(settings.allowed_models),
-        streaming={"available": False, "events": []},
+        streaming={"available": True, "events": EVENT_TYPES},
         request_schema=QueryRequest.model_json_schema(),
         parameter_applicability={
             name: (["document", "hybrid"] if name in ("limit", "top_k", "abstracts_only") else list(MODES))
@@ -106,33 +113,37 @@ def create_app(settings: ServerSettings | None = None):
         """Configured capabilities only; installed model availability is not checked."""
         return capabilities(settings)
 
-    @app.post("/api/v1/query", response_model=QueryResponse, responses=ERROR_RESPONSES, tags=["Query"])
-    async def query(payload: QueryRequest, request: Request):
-        """Execute one experiment. Concurrent experiments are rejected, never queued."""
+    def admit(payload, *, stream):
         if payload.model is not None and payload.model not in settings.allowed_models:
             body = error_response("model_not_allowed", "The selected model is not allowed by this server.")
             return JSONResponse(body.model_dump(mode="json"), status_code=422)
         experiment_id = str(uuid.uuid4())
-        options = payload.options(settings)
+        options = payload.options(settings, stream=stream)
+        channel = EventChannel(settings) if stream else None
         try:
             future, control = app.state.runner.submit(
-                experiment_id, lambda control: execute_query(options, experiment_id))
+                experiment_id, lambda control: execute_query(options, experiment_id, control=control, channel=channel))
         except ExperimentBusy:
             body = error_response("experiment_in_progress", "Another experiment is still running.")
             return JSONResponse(body.model_dump(mode="json"), status_code=409)
         except ServerClosing:
             body = error_response("server_closing", "The server is shutting down.")
             return JSONResponse(body.model_dump(mode="json"), status_code=503)
-        wrapped = asyncio.wrap_future(future)
-        # Consume exceptions even if HTTP cancellation abandons this waiter.
-        wrapped.add_done_callback(lambda completed: completed.exception() if not completed.cancelled() else None)
-        try:
-            return await asyncio.shield(wrapped)
-        except asyncio.CancelledError:
-            control.cancel()
-            raise
-        except Exception as error:
-            status, body = present_error(error, RunMetrics(), experiment_id)
-            return JSONResponse(body.model_dump(mode="json"), status_code=status)
+        return ExperimentResponse(future, control, experiment_id, channel=channel, mode=payload.mode)
+
+    @app.post("/api/v1/query", response_model=QueryResponse, responses=ERROR_RESPONSES, tags=["Query"])
+    async def query(payload: QueryRequest):
+        """Execute one experiment. Concurrent experiments are rejected, never queued."""
+        return admit(payload, stream=False)
+
+    @app.post("/api/v1/query/stream", response_model=StreamEvent, response_class=NDJSONResponse,
+              responses={200: {"description": "One versioned event per NDJSON line.", "content": {
+                  "application/x-ndjson": {"schema": stream_event_schema()}}}, **{
+                  code: {"content": {"application/json": {
+                  "schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+                  for code in (409, 422, 503)}}, tags=["Query"])
+    async def stream_query(payload: QueryRequest):
+        """Stream NDJSON; failures after HTTP 200 are terminal error events."""
+        return admit(payload, stream=True)
 
     return app

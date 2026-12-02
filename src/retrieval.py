@@ -131,6 +131,7 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
 
     if cache is not None and cache.config.enabled and identity and identity["revision"]:
         for text in keys:
+            metrics.checkpoint()
             entry, _ = cache.get(namespace(text), descriptor(text), expiring=False)
             if entry is not None:
                 try:
@@ -196,6 +197,7 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
             raise ValueError("Incompatible embedding dimensions")
         if cache is not None and identity and verified:
             for text in keys:
+                metrics.checkpoint()
                 if text not in reused:
                     cache.put(namespace(text), descriptor(text), vector_payload(vectors[text]))
         elif cache is not None:
