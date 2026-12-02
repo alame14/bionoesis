@@ -67,7 +67,8 @@ def select_context(question: str, protein: Protein) -> Protein:
 def answer_graph(question: str, protein: str, model: str = DEFAULT_MODEL,
                  language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
                   uniprot_timeout: float = 60, metrics: RunMetrics | None = None,
-                  *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None):
+                   *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None,
+                   endpoint: str | None = None):
     """Resolve a human protein before generating from its structured annotations."""
     metrics = metrics or RunMetrics()
     logger.info("Resolving human protein through UniProt...")
@@ -87,4 +88,5 @@ def answer_graph(question: str, protein: str, model: str = DEFAULT_MODEL,
         prompt = build_prompt(question, resolved, context)
     return generate_answer(prompt, model=model, language=language,
                            timeout=timeout, max_tokens=max_tokens, context=context, metrics=metrics,
-                           stream=stream, on_chunk=on_chunk), resolved
+                            stream=stream, on_chunk=on_chunk,
+                            **({"endpoint": endpoint} if endpoint is not None else {})), resolved

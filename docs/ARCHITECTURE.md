@@ -1,11 +1,12 @@
 # Architecture
 
-BioNoesis is a modular Python command-line application designed to explore
+BioNoesis is a modular Python application designed to explore
 different knowledge retrieval and generation strategies.
 The architecture separates knowledge acquisition, evidence selection, prompt
 construction, and local language model inference.
-All processing is synchronous. The four retrieval modes share a common
-Ollama client.
+Engine processing is synchronous. The CLI and the API foundation share an
+application service; HTTP work is isolated from the ASGI event loop in a single
+calculation thread. The four retrieval modes share a common Ollama client.
 
 For setup and CLI options, see the [README](../README.md).
 
@@ -41,7 +42,13 @@ Retrieval failures propagate to the CLI rather than silently changing modes.
 
 | File | Responsibility |
 |---|---|
-| `src/main.py` | Validate arguments; check Ollama/model availability; dispatch modes; display results and timings |
+| `src/main.py` | Validate arguments; maintain the cache; display results; adapt errors to CLI exit codes |
+| `src/application.py` | Shared preflight, mode dispatch, per-run resources, timings and retained outcome |
+| `src/query_options.py` | Transport-independent effective options and shared mode/language definitions |
+| `src/settings.py` | Explicit server administration settings; no dependency initialization |
+| `src/api/app.py` | FastAPI factory, lifespan and lightweight health endpoint |
+| `src/api/runner.py` | Immediate single-experiment admission and worker-owned resource lifetime |
+| `src/execution.py` | Cooperative cancellation signal, never forced thread termination |
 | `src/direct.py` | Build and execute a prompt without retrieved evidence |
 | `src/europe_pmc.py` | Search Europe PMC; retrieve abstracts/available XML bodies; preserve publication metadata |
 | `src/retrieval.py` | Split text into passages; rank normalized E5 embeddings using NumPy |
@@ -60,9 +67,53 @@ Retrieval failures propagate to the CLI rather than silently changing modes.
 | `tests/test_*.py` | Offline tests using HTTP, embedding, and generation mocks |
 
 The project runs as `python src/main.py`; it is not an installable Python package.
-Tests add `src/` to the import path. Runtime dependencies are Requests, NumPy,
-Sentence Transformers (which brings its own model/runtime dependencies), and psutil. Pytest
-is a development dependency. No RDFLib or SPARQL stack is used.
+Tests add `src/` to the import path. Runtime dependencies include Requests, NumPy,
+Sentence Transformers (which brings its own model/runtime dependencies), psutil,
+FastAPI, Pydantic and Uvicorn. Pytest and HTTPX are development dependencies.
+No RDFLib or SPARQL stack is used.
+
+## Shared application service and server foundation
+
+`main.py` converts its namespace to immutable `QueryOptions` before invoking
+`application.run_query`. The service neither prints nor exits nor configures
+handlers. `RunOutcome` retains the engine objects and measurements; its
+`experiment()` method invokes the shared schema 1.3 builder only on demand.
+The export's structure, null values, selection order and metric semantics are
+unchanged. Existing internal duck-typed builder callers remain supported.
+
+The preflight response is explicitly closed on every path. Its historical
+duration still measures the tags HTTP request/status check, not JSON decoding or
+cleanup. The pipeline timer still starts afterward, includes cache closure, and
+ends before the final memory sample, presentation and export.
+
+The API is constructed by `api.app.create_app`. Its lifespan owns application-only
+handlers and an `ExperimentRunner`. `GET /api/v1/health` is process liveness, not
+readiness: it does not contact services, open SQLite, resolve E5, or load models.
+Only lightweight resources are created at startup; the calculation thread starts
+on submission. `python src/server.py` selects one Uvicorn worker, disables reload
+and defaults to **127.0.0.1:8000**. There is no authentication; explicitly changing
+the bind address does not make the API safe for public exposure.
+
+Each accepted experiment owns a fresh collector and cache object. Creation, use
+and closure of a SQLite connection occur in the same worker thread, retaining
+SQLite's default thread-safety check. No encoder singleton is introduced: complete
+cached vectors still avoid loading E5. Imported libraries and native allocators
+may remain resident even after local encoder references disappear.
+
+Admission rejects immediately while another experiment is active, before submitting
+another job. There is no waiting experimentation queue. Capacity is released by
+the worker only after work and cleanup return, never merely because a caller stops
+waiting for its future. Shutdown refuses new work, signals cancellation and waits
+for actual worker termination. A cooperative signal cannot kill a Python thread or
+interrupt a native encoder call; network inactivity timeouts are not total
+deadlines. Ollama-side computation cancellation is not guaranteed by HTTP closure.
+These guarantees apply to one server instance, not independent CLI processes,
+additional Uvicorn workers/instances, or other Ollama clients.
+
+Server handlers are installed once per lifespan. A context variable binds the
+experiment ID explicitly in the worker and resets afterward. CLI handlers retain
+their historical per-invocation lifecycle. Host/root/Uvicorn handlers are not
+reconfigured; application-owned handlers are removed at shutdown.
 
 Lightweight local revision lookup uses `huggingface_hub`, already installed by
 Sentence Transformers, without initializing the encoder. The requirements files

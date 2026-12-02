@@ -633,7 +633,8 @@ def test_stream_cli_flushes_each_fragment(monkeypatch, evidence):
         on_chunk("first")
         on_chunk(" second\n")
         return llm.GenerationResult("model", "first second\n", None, None, None)
-    monkeypatch.setattr(main, "answer_direct", generate)
+    import application
+    monkeypatch.setattr(application, "answer_direct", generate)
     output = Mock()
     monkeypatch.setattr(sys, "stdout", output)
     monkeypatch.setattr(sys, "argv", ["main.py", "--protein", "ANXA2", "--question", "Role?", "--stream"])

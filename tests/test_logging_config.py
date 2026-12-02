@@ -9,6 +9,7 @@ import pytest
 import requests
 
 import logging_config
+import application
 import main
 from logging_config import LoggingFailure, close_logging, configure_logging
 
@@ -129,7 +130,7 @@ def test_file_close_failure_produces_nonzero_status(monkeypatch, capsys):
 def test_cli_errors_are_sanitized_and_keep_prior_logs(monkeypatch, tmp_path, capsys, error):
     monkeypatch.setattr(main.requests, "get", Mock(return_value=Mock(json=Mock(return_value={
         "models": [{"name": main.DEFAULT_MODEL}]}))))
-    monkeypatch.setattr(main, "answer_direct", Mock(side_effect=error))
+    monkeypatch.setattr(application, "answer_direct", Mock(side_effect=error))
     path = tmp_path / "failed.log"
     export = tmp_path / "failed.json"
     cli_args(monkeypatch, "--log-file", str(path), "--log-level", "DEBUG", "--export", str(export))
@@ -147,7 +148,7 @@ def test_cli_errors_are_sanitized_and_keep_prior_logs(monkeypatch, tmp_path, cap
 def test_keyboard_interrupt_retains_logs_without_export(monkeypatch, tmp_path):
     monkeypatch.setattr(main.requests, "get", Mock(return_value=Mock(json=Mock(return_value={
         "models": [{"name": main.DEFAULT_MODEL}]}))))
-    monkeypatch.setattr(main, "answer_direct", Mock(side_effect=KeyboardInterrupt))
+    monkeypatch.setattr(application, "answer_direct", Mock(side_effect=KeyboardInterrupt))
     path = tmp_path / "interrupted.log"
     export = tmp_path / "interrupted.json"
     cli_args(monkeypatch, "--log-file", str(path), "--export", str(export))

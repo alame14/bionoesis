@@ -25,6 +25,7 @@ def answer_direct(
     metrics: RunMetrics | None = None,
     *, stream: bool = False,
     on_chunk: Callable[[str], None] | None = None,
+    endpoint: str | None = None,
 ) -> GenerationResult:
     """Answer a question in direct mode, without retrieval."""
     metrics = metrics or RunMetrics()
@@ -33,4 +34,5 @@ def answer_direct(
     return generate_answer(
         prompt, model=model, language=language, timeout=timeout,
         max_tokens=max_tokens, metrics=metrics, stream=stream, on_chunk=on_chunk,
+        **({"endpoint": endpoint} if endpoint is not None else {}),
     )

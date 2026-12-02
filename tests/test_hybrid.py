@@ -188,7 +188,8 @@ def test_cli_pipeline_duration_for_every_mode(monkeypatch, capsys, mode):
     monkeypatch.setattr(main.requests, "get", Mock(return_value=Mock(json=Mock(return_value={
         "models": [{"name": llm.DEFAULT_MODEL}]}))))
     answer = llm.GenerationResult("model", "Answer", 1, 2, 1)
-    monkeypatch.setattr(main, "answer_direct", Mock(return_value=answer))
+    import application
+    monkeypatch.setattr(application, "answer_direct", Mock(return_value=answer))
     monkeypatch.setattr(document, "answer_document", Mock(return_value=(answer, [])))
     monkeypatch.setattr(graph, "answer_graph", Mock(return_value=(answer, protein())))
     context = hybrid.select_context("Role?", protein(), [])
@@ -197,7 +198,7 @@ def test_cli_pipeline_duration_for_every_mode(monkeypatch, capsys, mode):
     def measured_answer(*args, **kwargs):
         clock[0] += 2.5
         return answer
-    monkeypatch.setattr(main, "answer_direct", measured_answer)
+    monkeypatch.setattr(application, "answer_direct", measured_answer)
     monkeypatch.setattr(document, "answer_document", lambda *a, **kw: (measured_answer(), []))
     monkeypatch.setattr(graph, "answer_graph", lambda *a, **kw: (measured_answer(), protein()))
     monkeypatch.setattr(hybrid, "answer_hybrid", lambda *a, **kw: (measured_answer(), context))
@@ -206,7 +207,7 @@ def test_cli_pipeline_duration_for_every_mode(monkeypatch, capsys, mode):
         clock[0] += 4.0
         return original_get(*args, **kwargs)
     monkeypatch.setattr(main.requests, "get", preflight_get)
-    monkeypatch.setattr(main.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(application.time, "perf_counter", lambda: clock[0])
     main.main()
     output = capsys.readouterr().out
     assert "Pipeline duration: 2.50 s" in output

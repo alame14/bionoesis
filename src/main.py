@@ -4,16 +4,15 @@ import argparse
 import logging
 import math
 import sys
-import time
 import traceback
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
 
-from direct import answer_direct
-from llm import DEFAULT_MODEL, OLLAMA_URL
+from application import run_query
+from llm import DEFAULT_MODEL
+from query_options import LANGUAGES, MODES, QueryOptions
 from instrumentation import RunMetrics, utc_timestamp
 from logging_config import LoggingFailure, close_logging, configure_logging
 from cache import CacheConfig, LocalCache
@@ -42,8 +41,8 @@ def main() -> None:
                         help="Europe PMC request timeout in seconds (default: 60)")
     parser.add_argument("--uniprot-timeout", type=float, default=60,
                         help="UniProt request timeout in seconds (default: 60)")
-    parser.add_argument("--mode", choices=("direct", "document", "graph", "hybrid"), default="direct")
-    parser.add_argument("--language", choices=("auto", "fr", "en"), default="auto",
+    parser.add_argument("--mode", choices=MODES, default=QueryOptions.mode)
+    parser.add_argument("--language", choices=LANGUAGES, default=QueryOptions.language,
                         help="Answer language (default: same language as question)")
     parser.add_argument("--limit", type=int, default=10, help="Maximum Europe PMC records (default: 10)")
     parser.add_argument("--top-k", type=int, default=5, help="Maximum context passages (default: 5)")
@@ -142,37 +141,8 @@ def _report_failure(configuration, experiment_id, level, message):
 
 
 def _run(args, metrics, experiment_id):
-    """Run preflight and the historical pipeline, then present retained results."""
-    logger.info("Checking Ollama availability...")
-    preflight_start = time.perf_counter()
-    endpoint = OLLAMA_URL.rsplit("/", 1)[0] + "/tags"
-    try:
-        tags_response = metrics.request("Ollama", "model_check", "GET", endpoint,
-                                        lambda: requests.get(endpoint, timeout=5))
-        tags_response.raise_for_status()
-    except requests.RequestException:
-        try:
-            logger.error("Ollama is unavailable. Start Ollama and try again.")
-        except LoggingFailure:
-            pass
-        raise
-    finally:
-        metrics.preflight_duration = time.perf_counter() - preflight_start
-    logger.info("Ollama is available.")
-    available_models = {
-        model["name"] for model in tags_response.json().get("models", [])
-    }
-    if args.model not in available_models:
-        logger.error("Requested model is not available. Install the selected model with ollama pull.")
-        raise SystemExit(1)
-
-    logger.info("Starting pipeline.")
-    passages = []
-    structured = None
-    hybrid_context = None
-    pipeline_start = time.perf_counter()
-    timestamp = datetime.now(timezone.utc).isoformat()
-    metrics.pipeline_start = pipeline_start
+    """Adapt CLI arguments and present values returned by the shared service."""
+    options = QueryOptions.from_namespace(args)
     streamed_output = False
 
     def display_chunk(fragment):
@@ -182,78 +152,24 @@ def _run(args, metrics, experiment_id):
             streamed_output = True
         print(fragment, end="", flush=True)
 
-    generation_options = {"stream": args.stream, "on_chunk": display_chunk if args.stream else None}
-    cache = LocalCache(args.cache_config, metrics) if args.mode != "direct" else None
-    if cache is not None:
-        generation_options["cache"] = cache
     try:
-        metrics.sample_memory("pipeline_start")
-        if args.mode == "hybrid":
-            from hybrid import answer_hybrid
-
-            result, hybrid_context = answer_hybrid(
-                args.question, args.protein, model=args.model,
-                limit=args.limit, abstracts_only=args.abstracts_only, top_k=args.top_k,
-                language=args.language, timeout=args.timeout, max_tokens=args.max_tokens,
-                document_timeout=args.document_timeout, uniprot_timeout=args.uniprot_timeout,
-                metrics=metrics, **generation_options,
-            )
-            passages = hybrid_context.passages
-            structured = hybrid_context.protein
-        elif args.mode == "document":
-            from document import answer_document
-
-            result, passages = answer_document(
-                args.question, args.protein, model=args.model,
-                limit=args.limit, abstracts_only=args.abstracts_only, top_k=args.top_k,
-                language=args.language,
-                timeout=args.timeout,
-                max_tokens=args.max_tokens,
-                document_timeout=args.document_timeout,
-                metrics=metrics, **generation_options,
-            )
-        elif args.mode == "graph":
-            from graph import answer_graph
-
-            result, structured = answer_graph(
-                args.question, args.protein, model=args.model, language=args.language,
-                timeout=args.timeout, max_tokens=args.max_tokens,
-                uniprot_timeout=args.uniprot_timeout,
-                metrics=metrics, **generation_options,
-            )
-        else:
-            result = answer_direct(
-                args.question, args.protein, model=args.model, language=args.language,
-                timeout=args.timeout,
-                max_tokens=args.max_tokens,
-                metrics=metrics, **generation_options,
-            )
+        outcome = run_query(options, metrics, experiment_id, on_chunk=display_chunk)
     finally:
-        if cache is not None:
-            cache.close()
-        pipeline_duration = time.perf_counter() - pipeline_start
-        # Final logging must not hide an error already propagating from the pipeline.
         pending_error = sys.exc_info()[0] is not None
-        try:
-            if streamed_output:
-                try:
-                    print(flush=True)
-                except (OSError, UnicodeError):
-                    if not pending_error:
-                        raise
-            metrics.sample_memory("pipeline_end")
-            logger.info("event=pipeline_finished duration_seconds=%.6f outcome=%s", pipeline_duration,
-                        "error_or_interruption" if pending_error else "returned")
-        except LoggingFailure:
-            if not pending_error:
-                raise
+        if streamed_output:
+            try:
+                print(flush=True)
+            except (OSError, UnicodeError):
+                if not pending_error:
+                    raise
+    result, passages = outcome.result, outcome.passages
+    structured, hybrid_context = outcome.structured, outcome.hybrid_context
+    pipeline_duration = outcome.duration
     experiment = None
     if args.show_context or args.export:
-        from experiment import build_experiment, show_context
+        from experiment import show_context
 
-        experiment = build_experiment(args, result, passages, structured, hybrid_context,
-                                      pipeline_duration, timestamp, metrics=metrics,
-                                      experiment_id=experiment_id)
+        experiment = outcome.experiment()
         if args.show_context:
             show_context(experiment)
     print(f"\nExperiment ID: {experiment_id}")

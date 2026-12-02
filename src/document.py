@@ -66,7 +66,8 @@ def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
                     limit: int = 10, abstracts_only: bool = False, top_k: int = 5,
                     language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
                     document_timeout: float = 60, metrics: RunMetrics | None = None,
-                    *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None):
+                     *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None,
+                     endpoint: str | None = None):
     """Retrieve and rank scientific evidence before generating an answer."""
     metrics = metrics or RunMetrics()
     selected = retrieve_passages(question, protein, limit, abstracts_only, top_k,
@@ -82,4 +83,5 @@ def answer_document(question: str, protein: str, model: str = DEFAULT_MODEL,
         timeout=timeout,
         max_tokens=max_tokens,
         context=context, metrics=metrics, stream=stream, on_chunk=on_chunk,
+        **({"endpoint": endpoint} if endpoint is not None else {}),
     ), selected

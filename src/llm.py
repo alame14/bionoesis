@@ -77,6 +77,7 @@ def generate_answer(
     metrics: RunMetrics | None = None,
     *, stream: bool = False,
     on_chunk: Callable[[str], None] | None = None,
+    endpoint: str | None = None,
 ) -> GenerationResult:
     """Return a complete answer; optionally deliver nonempty fragments synchronously.
 
@@ -89,10 +90,11 @@ def generate_answer(
         raise ValueError("max_tokens must be positive")
     metrics = metrics or RunMetrics()
     with metrics.stage("generation_call", sample_memory=True):
-        return _generate(prompt, model, language, timeout, max_tokens, context, metrics, stream, on_chunk)
+        return _generate(prompt, model, language, timeout, max_tokens, context, metrics, stream, on_chunk,
+                         endpoint or OLLAMA_URL)
 
 
-def _generate(prompt, model, language, timeout, max_tokens, context, metrics, stream, on_chunk):
+def _generate(prompt, model, language, timeout, max_tokens, context, metrics, stream, on_chunk, endpoint):
     """Retain the exact payload prompt and normalize optional Ollama metrics."""
     metrics.sample_memory("before_generation")
     prompt = f"{language_instruction(language)}\n\n{prompt}"
@@ -102,7 +104,7 @@ def _generate(prompt, model, language, timeout, max_tokens, context, metrics, st
         nonlocal request_start
         request_start = time.perf_counter()
         return requests.post(
-            OLLAMA_URL,
+            endpoint,
             json={"model": model, "prompt": prompt, "stream": stream, "think": False,
                   "options": {"num_predict": max_tokens}},
             timeout=timeout, stream=stream,
@@ -122,7 +124,7 @@ def _generate(prompt, model, language, timeout, max_tokens, context, metrics, st
 
     try:
         data, answer, ttft = metrics.request(
-            "Ollama", "generation", "POST", OLLAMA_URL, send,
+            "Ollama", "generation", "POST", endpoint, send,
             parameters={"model": model, "stream": stream, "think": False, "num_predict": max_tokens},
             consume=consume,
         )

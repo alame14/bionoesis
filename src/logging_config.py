@@ -1,8 +1,22 @@
 """Configure application-only text logging without changing library loggers."""
 
 from datetime import datetime, timezone
+from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
 import sys
+
+experiment_context = ContextVar("bionoesis_experiment_id", default="-")
+
+
+@contextmanager
+def experiment_logging(experiment_id):
+    """Bind an ID explicitly in the owning thread and restore the previous context."""
+    token = experiment_context.set(experiment_id)
+    try:
+        yield
+    finally:
+        experiment_context.reset(token)
 
 
 class LoggingFailure(OSError):
@@ -22,7 +36,7 @@ class RunFilter(logging.Filter):
         self.experiment_id = experiment_id
 
     def filter(self, record):
-        record.experiment_id = self.experiment_id
+        record.experiment_id = self.experiment_id if self.experiment_id is not None else experiment_context.get()
         return True
 
 
@@ -31,7 +45,7 @@ class UTCFormatter(logging.Formatter):
         return datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def configure_logging(experiment_id, level="INFO", path=None):
+def configure_logging(experiment_id=None, level="INFO", path=None):
     """Attach owned handlers; exclusive file creation also protects symlinks."""
     logger = logging.getLogger("bionoesis")
     previous = (logger.level, logger.propagate)

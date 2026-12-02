@@ -5,14 +5,14 @@ import os
 from pathlib import Path
 
 
-def build_experiment(args, result, passages, protein, hybrid, duration, timestamp,
+def build_experiment(options, result, passages, protein, hybrid, duration, timestamp,
                      metrics=None, experiment_id=None):
     """Serialize only selected evidence and values retained during execution."""
     references = []
     documentary = []
     structured = []
     for index, passage in enumerate(passages, 1):
-        reference_id = f"D{index}" if args.mode == "hybrid" else str(index)
+        reference_id = f"D{index}" if options.mode == "hybrid" else str(index)
         doc = passage.document
         references.append({"id": reference_id, "source": "Europe PMC",
                            **{key: getattr(doc, key) for key in
@@ -23,13 +23,13 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
                             "score": passage.score})
     if protein is not None:
         for index, item in enumerate(protein.knowledge, 1):
-            reference_id = f"G{index}" if args.mode == "hybrid" else str(index)
+            reference_id = f"G{index}" if options.mode == "hybrid" else str(index)
             references.append({"id": reference_id, "source": "UniProt", "url": protein.url,
                                "field": item.field, "provenance": protein.provenance})
             structured.append({"reference_id": reference_id, "category": item.category,
                                "value": item.value, "field": item.field, "evidence": item.evidence})
-    documentary_mode = args.mode in ("document", "hybrid")
-    structured_mode = args.mode in ("graph", "hybrid")
+    documentary_mode = options.mode in ("document", "hybrid")
+    structured_mode = options.mode in ("graph", "hybrid")
     embeddings = None
     if documentary_mode:
         from retrieval import EMBEDDING_MODEL
@@ -53,35 +53,36 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
     from llm import OLLAMA_URL
 
     configuration = {
-        "generation": {"language": args.language, "timeout_seconds": args.timeout,
-                       "endpoint": OLLAMA_URL, "stream": getattr(args, "stream", False), "think": False,
-                       "num_predict": args.max_tokens},
-        "documentary": ({"timeout_seconds": args.document_timeout, "limit": args.limit,
-                         "top_k": args.top_k, "abstracts_only": args.abstracts_only,
+        "generation": {"language": options.language, "timeout_seconds": options.timeout,
+                       "endpoint": getattr(options, "endpoint", OLLAMA_URL),
+                       "stream": getattr(options, "stream", False), "think": False,
+                       "num_predict": options.max_tokens},
+        "documentary": ({"timeout_seconds": options.document_timeout, "limit": options.limit,
+                          "top_k": options.top_k, "abstracts_only": options.abstracts_only,
                          "chunk_size_characters": 500} if documentary_mode else None),
-        "structured": ({"timeout_seconds": args.uniprot_timeout} if structured_mode else None),
+        "structured": ({"timeout_seconds": options.uniprot_timeout} if structured_mode else None),
     }
     from cache import CacheConfig
     from source_client import retry_configuration
 
-    configuration["cache"] = getattr(args, "cache_config", CacheConfig(enabled=False)).export()
+    configuration["cache"] = getattr(options, "cache_config", CacheConfig(enabled=False)).export()
     configuration["source_requests"] = retry_configuration() if documentary_mode or structured_mode else None
     if structured_mode:
-        if args.mode == "hybrid":
+        if options.mode == "hybrid":
             from hybrid import MAX_CONTEXT_CHARACTERS
         else:
             from graph import MAX_CONTEXT_CHARACTERS
         configuration["prompt_budget_characters"] = MAX_CONTEXT_CHARACTERS
-        configuration["budget_includes_language_instruction"] = args.mode == "hybrid"
+        configuration["budget_includes_language_instruction"] = options.mode == "hybrid"
     return {
         "schema_version": "1.3", "timestamp": timestamp, "experiment_id": experiment_id,
         "status": "completed" if result is not None else "no_evidence",
-        "question": args.question, "mode": args.mode,
-        "protein": {"input": args.protein, "resolved": None if protein is None else {
+        "question": options.question, "mode": options.mode,
+        "protein": {"input": options.protein, "resolved": None if protein is None else {
             **{key: getattr(protein, key) for key in
                ("accession", "name", "gene", "organism", "reviewed")}, "url": protein.url}},
         "configuration": configuration,
-        "models": {"generation": {"requested": args.model,
+        "models": {"generation": {"requested": options.model,
                                   "reported": result.model if result is not None else None},
                    "embeddings": embeddings},
         "retrieval": {"structured": structured, "documentary": documentary,
@@ -106,8 +107,8 @@ def build_experiment(args, result, passages, protein, hybrid, duration, timestam
                      "hybrid_prompt_characters": hybrid.prompt_characters if hybrid else None},
         "external_requests": metrics.external_requests if metrics is not None else [],
         "cache": {"operations": metrics.cache_operations if metrics else [],
-                  "enabled_for_run": (getattr(args, "cache_config", CacheConfig(enabled=False)).enabled
-                                      and args.mode != "direct" and not any(
+                   "enabled_for_run": (getattr(options, "cache_config", CacheConfig(enabled=False)).enabled
+                                       and options.mode != "direct" and not any(
                                           event["kind"] == "cache_unavailable" for event in metrics.degradations)) if metrics else None,
                   "storage_failed": any(e["kind"] == "cache_unavailable" for e in metrics.degradations) if metrics else False},
         "degradation": {"active": bool(metrics.degradations) if metrics else False,

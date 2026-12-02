@@ -146,7 +146,8 @@ def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
                   language: str = "auto", timeout: float = 300, max_tokens: int = 1024,
                    document_timeout: float = 60, uniprot_timeout: float = 60,
                    metrics: RunMetrics | None = None,
-                   *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None):
+                    *, stream: bool = False, on_chunk: Callable[[str], None] | None = None, cache=None,
+                    endpoint: str | None = None):
     """Resolve identity first; source errors propagate without partial generation."""
     metrics = metrics or RunMetrics()
     context = retrieve_hybrid_context(question, protein, limit, abstracts_only, top_k,
@@ -162,4 +163,5 @@ def answer_hybrid(question: str, protein: str, model: str = DEFAULT_MODEL,
         prompt = build_prompt(question, context, evidence)
     return generate_answer(prompt, model=model, language=language,
                             timeout=timeout, max_tokens=max_tokens, context=evidence, metrics=metrics,
-                            stream=stream, on_chunk=on_chunk), context
+                            stream=stream, on_chunk=on_chunk,
+                            **({"endpoint": endpoint} if endpoint is not None else {})), context
