@@ -5,7 +5,9 @@ from dataclasses import dataclass, field, fields
 from cache import CacheConfig
 from llm import DEFAULT_MODEL, OLLAMA_URL
 
-MODES = ("direct", "document", "graph", "hybrid")
+MODE_SOURCES = {"direct": (), "document": ("Europe PMC",), "graph": ("UniProt",),
+                "hybrid": ("Europe PMC", "UniProt")}
+MODES = tuple(MODE_SOURCES)
 LANGUAGES = ("auto", "fr", "en")
 
 

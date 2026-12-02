@@ -5,6 +5,7 @@ import logging
 import re
 
 import requests
+from errors import ProteinResolutionError
 from instrumentation import RunMetrics
 from source_client import acquire, provenance, request_source
 
@@ -43,9 +44,12 @@ class Protein:
 
 def parse_entry(entry: dict) -> Protein:
     """Extract selected annotations without inferring missing relationships."""
-    if entry.get("organism", {}).get("taxonId") != 9606:
+    organism = entry.get("organism")
+    if not isinstance(organism, dict) or type(organism.get("taxonId")) is not int:
+        raise ValueError("Invalid UniProt organism metadata")
+    if organism["taxonId"] != 9606:
         logger.error("The UniProt entry is not a human protein (taxon 9606).")
-        raise ValueError("The UniProt entry is not a human protein (taxon 9606).")
+        raise ProteinResolutionError("The UniProt entry is not a human protein (taxon 9606).")
     knowledge = []
 
     def add(category, item, path):
@@ -129,14 +133,14 @@ def retrieve_protein(identifier: str, timeout: float = 60, metrics: RunMetrics |
     identifier = identifier.strip().upper()
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]*", identifier):
         logger.error("Provide an exact gene symbol or UniProt accession.")
-        raise ValueError("Provide an exact gene symbol or UniProt accession.")
+        raise ProteinResolutionError("Provide an exact gene symbol or UniProt accession.")
     accession = re.fullmatch(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})", identifier)
     if accession:
         try:
             data, operation = fetch(f"{BASE_URL}/{identifier}.json")
         except requests.HTTPError as error:
             if getattr(error.response, "status_code", None) == 404:
-                raise ValueError(f"No UniProt entry found for {identifier}.") from None
+                raise ProteinResolutionError(f"No UniProt entry found for {identifier}.") from None
             raise
         return parse(data, operation)
     query = f"gene_exact:{identifier} AND organism_id:9606"
@@ -159,9 +163,9 @@ def retrieve_protein(identifier: str, timeout: float = 60, metrics: RunMetrics |
                 trace["result_count"] = len(entries)
     if not entries:
         logger.error("No human UniProt protein found for the supplied identifier.")
-        raise ValueError(f"No human UniProt protein found for {identifier}.")
+        raise ProteinResolutionError(f"No human UniProt protein found for {identifier}.")
     if len(entries) > 1:
         logger.error("Ambiguous protein; provide an explicit UniProt accession.")
         candidates = ", ".join(entry["primaryAccession"] for entry in entries)
-        raise ValueError(f"Ambiguous protein {identifier}; candidates include {candidates}. Provide an accession.")
+        raise ProteinResolutionError(f"Ambiguous protein {identifier}; candidates include {candidates}. Provide an accession.")
     return parse(entries[0], operation)

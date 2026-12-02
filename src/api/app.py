@@ -2,13 +2,55 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+import logging
+import uuid
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException
 
-from api.runner import ExperimentRunner
-from logging_config import close_logging, configure_logging
+from api.presenters import error_response, present_error, present_result
+from api.runner import ExperimentBusy, ExperimentRunner, ServerClosing
+from api.schemas import CapabilitiesResponse, ErrorResponse, QueryRequest, QueryResponse
+from application import run_query
+from instrumentation import RunMetrics
+from logging_config import LoggingFailure, close_logging, configure_logging
+from query_options import LANGUAGES, MODE_SOURCES, MODES
 from settings import ServerSettings, VERSION
+
+logger = logging.getLogger("bionoesis.api")
+ERROR_RESPONSES = {code: {"model": ErrorResponse} for code in (409, 422, 500, 502, 503, 504)}
+
+
+def execute_query(options, experiment_id, *, on_chunk=None, metrics=None):
+    """Validate and serialize inside the owning worker, including failure payloads."""
+    metrics = metrics if metrics is not None else RunMetrics()
+    try:
+        outcome = run_query(options, metrics, experiment_id, on_chunk=on_chunk)
+        return JSONResponse(present_result(outcome).model_dump(mode="json"))
+    except (Exception, SystemExit) as error:
+        try:
+            logger.error("event=run_failed error_type=%s", type(error).__name__)
+        except LoggingFailure:
+            pass
+        status, body = present_error(error, metrics, experiment_id)
+        return JSONResponse(body.model_dump(mode="json"), status_code=status)
+
+
+def capabilities(settings):
+    return CapabilitiesResponse(
+        software_version=VERSION,
+        modes=[{"mode": mode, "sources": list(sources)} for mode, sources in MODE_SOURCES.items()],
+        languages=list(LANGUAGES), default_model=settings.default_model,
+        allowed_models=list(settings.allowed_models),
+        streaming={"available": False, "events": []},
+        request_schema=QueryRequest.model_json_schema(),
+        parameter_applicability={
+            name: (["document", "hybrid"] if name in ("limit", "top_k", "abstracts_only") else list(MODES))
+            for name in QueryRequest.model_fields},
+    )
 
 
 class HealthResponse(BaseModel):
@@ -39,9 +81,58 @@ def create_app(settings: ServerSettings | None = None):
     app = FastAPI(title="BioNoesis", version=VERSION, lifespan=lifespan)
     app.state.settings = settings
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, error):
+        # Pydantic's default errors include input values and arbitrary exception text.
+        allowed = {"body", *QueryRequest.model_fields}
+        details = [{"location": [part if isinstance(part, int) or part in allowed else "<unknown>"
+                                  for part in item["loc"]], "kind": item["type"]}
+                   for item in error.errors()]
+        body = error_response("invalid_request", "Request parameters are invalid.", details=details)
+        return JSONResponse(body.model_dump(mode="json"), status_code=422)
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request, error):
+        body = error_response("http_error", "The requested HTTP operation is not available.")
+        return JSONResponse(body.model_dump(mode="json"), status_code=error.status_code)
+
     @app.get("/api/v1/health", response_model=HealthResponse, tags=["Server"])
     async def health():
         """Process liveness only; no model, database, network or readiness probe."""
         return HealthResponse(status="ok", version=VERSION, busy=app.state.runner.busy)
+
+    @app.get("/api/v1/capabilities", response_model=CapabilitiesResponse, tags=["Server"])
+    async def get_capabilities():
+        """Configured capabilities only; installed model availability is not checked."""
+        return capabilities(settings)
+
+    @app.post("/api/v1/query", response_model=QueryResponse, responses=ERROR_RESPONSES, tags=["Query"])
+    async def query(payload: QueryRequest, request: Request):
+        """Execute one experiment. Concurrent experiments are rejected, never queued."""
+        if payload.model is not None and payload.model not in settings.allowed_models:
+            body = error_response("model_not_allowed", "The selected model is not allowed by this server.")
+            return JSONResponse(body.model_dump(mode="json"), status_code=422)
+        experiment_id = str(uuid.uuid4())
+        options = payload.options(settings)
+        try:
+            future, control = app.state.runner.submit(
+                experiment_id, lambda control: execute_query(options, experiment_id))
+        except ExperimentBusy:
+            body = error_response("experiment_in_progress", "Another experiment is still running.")
+            return JSONResponse(body.model_dump(mode="json"), status_code=409)
+        except ServerClosing:
+            body = error_response("server_closing", "The server is shutting down.")
+            return JSONResponse(body.model_dump(mode="json"), status_code=503)
+        wrapped = asyncio.wrap_future(future)
+        # Consume exceptions even if HTTP cancellation abandons this waiter.
+        wrapped.add_done_callback(lambda completed: completed.exception() if not completed.cancelled() else None)
+        try:
+            return await asyncio.shield(wrapped)
+        except asyncio.CancelledError:
+            control.cancel()
+            raise
+        except Exception as error:
+            status, body = present_error(error, RunMetrics(), experiment_id)
+            return JSONResponse(body.model_dump(mode="json"), status_code=status)
 
     return app

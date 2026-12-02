@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 from document import retrieve_passages
 from instrumentation import RunMetrics
+from errors import ContextBudgetError
 from graph import ordered_knowledge
 from llm import DEFAULT_MODEL, generate_answer, language_instruction
 from retrieval import Passage
@@ -79,7 +80,7 @@ def select_context(question: str, protein: Protein, passages: list[Passage],
     base_size = len(prefix + build_prompt(question, context))
     if base_size > MAX_CONTEXT_CHARACTERS:
         logger.error("Hybrid prompt instructions and question exceed the context budget.")
-        raise ValueError("Hybrid prompt instructions and question exceed the context budget.")
+        raise ContextBudgetError("Hybrid prompt instructions and question exceed the context budget.")
     allowance = (MAX_CONTEXT_CHARACTERS - base_size) // 2
     pending = [list(passages), ordered_knowledge(protein)]
     used = [0, 0]

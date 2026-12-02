@@ -9,6 +9,7 @@ import numpy as np
 from europe_pmc import Document
 from instrumentation import RunMetrics
 from cache import cache_key
+from errors import EmbeddingUnavailable
 from embedding_model import EMBEDDING_MODEL, embedding_identity, cache_identity, verify_loaded_encoder
 
 logger = logging.getLogger("bionoesis.retrieval")
@@ -16,7 +17,7 @@ logger = logging.getLogger("bionoesis.retrieval")
 
 def load_encoder(identity, metrics):
     if not identity or not identity.get("_snapshot"):
-        raise ValueError("A complete, identifiable local E5 snapshot is required")
+        raise EmbeddingUnavailable("A complete, identifiable local E5 snapshot is required")
     with metrics.stage("embedding_model_loading", sample_memory=True):
         from sentence_transformers import SentenceTransformer
 
@@ -108,7 +109,10 @@ def semantic_search(question: str, passages: list[Passage], model, top_k: int = 
     identity = None
     if model is None:
         with metrics.stage("embedding_identity_resolution"):
-            identity = embedding_identity()
+            try:
+                identity = embedding_identity()
+            except (ValueError, OSError) as error:
+                raise EmbeddingUnavailable("Cannot identify a supported local E5 snapshot") from error
     metrics.embedding_identity = cache_identity(identity) if identity else None
     metrics.embedding_provenance = {"method": "local_hf_snapshot" if identity else "caller_supplied",
         "snapshot_path": identity.get("_snapshot") if identity else None,

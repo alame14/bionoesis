@@ -13,6 +13,7 @@ from xml.etree.ElementTree import ParseError
 import requests
 
 from cache import cache_key, timestamp
+from errors import ProteinResolutionError
 from instrumentation import RunMetrics, safe_request_description
 from logging_config import LoggingFailure
 logger = logging.getLogger("bionoesis.source_client")
@@ -173,7 +174,7 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
                     return value, record
                 raise
             if source == "UniProt" and operation == "protein_entry" and response.status_code == 404:
-                raise ValueError("No UniProt entry found for the supplied accession.")
+                raise ProteinResolutionError("No UniProt entry found for the supplied accession.")
             if xml and response.status_code in (403, 404):
                 record["outcome"] = "unavailable"
                 record["unavailable_reason"] = f"http_{response.status_code}"
@@ -191,7 +192,7 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
             if cache is not None:
                 cache.put(namespace, descriptor, payload, fetched_at)
             return value, record
-        except (ValueError, TypeError, KeyError, ParseError) as error:
+        except (ValueError, TypeError, KeyError, AttributeError, IndexError, ParseError) as error:
             if len(metrics.external_requests) > before and metrics.external_requests[-1]["status_code"] == 200:
                 metrics.external_requests[-1]["validation_error_type"] = type(error).__name__
             raise
