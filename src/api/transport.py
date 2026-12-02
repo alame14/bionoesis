@@ -100,15 +100,18 @@ class ExperimentResponse(Response):
         watcher = asyncio.create_task(disconnected())
         try:
             done, _ = await asyncio.wait((sender, watcher), return_when=asyncio.FIRST_COMPLETED)
-            if watcher in done:
+            if sender in done:
+                # ASGI may report disconnect after normal response completion.
+                # Prefer the sender's outcome when both tasks finish together.
+                await sender
+            else:
+                await watcher
                 self.control.cancel()
                 try:
                     with experiment_logging(self.experiment_id):
                         logger.info("event=client_disconnected")
                 except LoggingFailure:
                     pass
-            else:
-                await sender
         finally:
             # Cancellation never cancels the concurrent Future or releases admission.
             self.control.cancel()

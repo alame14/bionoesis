@@ -121,8 +121,11 @@ may remain resident even after local encoder references disappear.
 Admission rejects immediately while another experiment is active, before submitting
 another job. There is no waiting experimentation queue. Capacity is released by
 the worker only after work and cleanup return, never merely because a caller stops
-waiting for its future. Shutdown refuses new work, signals cancellation and waits
-for actual worker termination. A cooperative signal cannot kill a Python thread or
+waiting for its future. The launcher gives active HTTP tasks a five-second graceful
+drain; Uvicorn then cancels remaining HTTP tasks before lifespan shutdown. The
+lifespan refuses new submissions, signals cancellation and waits for actual worker
+termination before closing application logs. This HTTP grace is not a total
+shutdown deadline. A cooperative signal cannot kill a Python thread or
 interrupt a native encoder call; network inactivity timeouts are not total
 deadlines. Ollama-side computation cancellation is not guaranteed by HTTP closure.
 These guarantees apply to one server instance, not independent CLI processes,
@@ -135,6 +138,9 @@ all pipeline resources. Cancelling an HTTP sender never cancels its concurrent
 future or releases capacity. Shutdown also waits for worker cleanup before removing
 handlers when the lifespan task itself receives cancellation. Forced event-loop
 or process termination cannot offer these graceful-cleanup guarantees.
+When sender completion and ASGI disconnect notification coincide, the sender's
+outcome takes precedence: normal completion is not a client-abort log event, and a
+sender exception is not silently discarded.
 
 For streaming, `EventChannel` has bounded capacity and a publication timeout.
 The worker waits until the `started` record has been sent to ASGI before preflight.
@@ -150,11 +156,17 @@ including final logging, finishes successfully. Selected source evidence remains
 data; arbitrary biological evidence dictionaries are not treated as administrative
 metadata. See [API contracts](API.md) for the public/private field mapping and
 the distinct result `1.0` and event `1.0` contracts. No Replay provider is implemented.
+Optional documentary bibliographic fields accept the engine's explicit nulls as
+well as strings; upstream absence, null and empty strings are not conflated by the
+public projection. Non-string, non-null metadata remains an acquisition error.
 
 Server handlers are installed once per lifespan. A context variable binds the
 experiment ID explicitly in the worker and resets afterward. CLI handlers retain
 their historical per-invocation lifecycle. Host/root/Uvicorn handlers are not
 reconfigured; application-owned handlers are removed at shutdown.
+An error response already classified by the worker has the same precedence over
+final-log failure as an exception still propagating from work. Final-log failure
+after successful work nevertheless prevents a successful API result.
 
 Lightweight local revision lookup uses `huggingface_hub`, already installed by
 Sentence Transformers, without initializing the encoder. The cache implementation

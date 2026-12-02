@@ -5,6 +5,8 @@ import logging
 import sys
 from threading import Lock
 
+from starlette.responses import Response
+
 from execution import RunControl
 from logging_config import LoggingFailure, experiment_logging
 
@@ -48,18 +50,23 @@ class ExperimentRunner:
         return future, control
 
     def _run(self, experiment_id, control, work):
+        result = None
         try:
             with experiment_logging(experiment_id):
                 logger.info("event=run_started")
                 try:
-                    return work(control)
+                    result = work(control)
+                    return result
                 finally:
                     pending_error = sys.exc_info()[0] is not None
                     try:
                         logger.info("event=run_finished outcome=%s",
                                     "error_or_interruption" if pending_error else "returned")
                     except LoggingFailure:
-                        if not pending_error:
+                        # The HTTP adapter has already classified pipeline errors.
+                        # Preserve those just as we preserve propagating exceptions.
+                        returned_error = isinstance(result, Response) and result.status_code >= 400
+                        if not pending_error and not returned_error:
                             raise
         finally:
             # HTTP cancellation must never release capacity on the worker's behalf.

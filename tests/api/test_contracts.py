@@ -107,3 +107,55 @@ def test_unavailable_generation_metrics_remain_null(client, pipeline):
     response = client.post("/api/v1/query", json=BODY)
     assert response.status_code == 200, response.text
     assert all(value is None for value in response.json()["result"]["metrics"]["generation"].values())
+
+
+@pytest.mark.parametrize("mode", ["document", "hybrid"])
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("metadata", ["absent", "empty", "null"])
+def test_optional_bibliography_preserves_export_values_on_cold_and_warm_runs(
+        monkeypatch, client, pipeline, mode, stream, metadata):
+    import api.app
+
+    fields = {"title": "title", "authorString": "authors", "pubYear": "year", "doi": "doi"}
+    expected = {}
+    for source, public in fields.items():
+        if metadata == "absent":
+            pipeline.records[0].pop(source, None)
+            expected[public] = "Untitled" if source == "title" else ""
+        else:
+            pipeline.records[0][source] = "" if metadata == "empty" else None
+            expected[public] = pipeline.records[0][source]
+    exports = []
+    original = api.app.present_result
+
+    def present(outcome):
+        exports.append(outcome.experiment())
+        return original(outcome)
+
+    monkeypatch.setattr(api.app, "present_result", present)
+    endpoint = "/api/v1/query/stream" if stream else "/api/v1/query"
+    for warm in (False, True):
+        response = client.post(endpoint, json={**BODY, "mode": mode, "abstracts_only": True})
+        assert response.status_code == 200, response.text
+        if stream:
+            terminal = json.loads(response.content.splitlines()[-1])
+            assert terminal["type"] == "completed"
+            result = terminal["data"]["result"]
+        else:
+            result = response.json()["result"]
+        reference = next(item for item in result["references"] if item["source"] == "Europe PMC")
+        exported = next(item for item in exports[-1]["references"] if item["source"] == "Europe PMC")
+        assert exports[-1]["schema_version"] == "1.3"
+        assert {key: reference[key] for key in expected} == expected
+        assert {key: exported[key] for key in expected} == expected
+        assert result["status"] == "completed"
+        assert bool(result["metrics"]["cache"]["avoided"]["http_requests"]) is warm
+
+
+@pytest.mark.parametrize("field", ["title", "authorString", "pubYear", "doi"])
+def test_invalid_bibliography_still_fails_before_generation(client, pipeline, field):
+    pipeline.records[0][field] = 123
+    response = client.post("/api/v1/query", json={**BODY, "mode": "document", "abstracts_only": True})
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "invalid_source_response"
+    assert not pipeline.post_calls

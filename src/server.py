@@ -8,7 +8,7 @@ def main():
 
     settings = ServerSettings.from_env()
     uvicorn.run("api.app:create_app", factory=True, host=settings.host, port=settings.port,
-                workers=1, reload=False)
+                workers=1, reload=False, timeout_graceful_shutdown=5)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,13 @@ real-world validation. Release approval, tags and publication remain human actio
 
 ## Compatibility
 
+Independent review corrections preserve normal-completion logging, nullable
+documentary metadata, HTTP `Allow` headers and already classified errors when
+final logging also fails. The supported launcher now sets a five-second HTTP
+shutdown grace before task cancellation and worker draining. Local-process tests
+cover the installed Uvicorn lifecycle, including simulated blocked output; this
+does not establish real-service cancellation or a total shutdown deadline.
+
 - Existing CLI options, prompts, mode algorithms and functional behavior remain.
 - Experimental JSON retains schema **1.3**, its structure and metric semantics.
 - Public API result schema **1.0** is a deliberate projection, not an export rename.

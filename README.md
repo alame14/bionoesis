@@ -152,6 +152,9 @@ Client disconnects request cooperative cancellation, not forced thread terminati
 Capacity stays occupied until the calculation and cleanup actually finish. Native
 encoding/loading and blocking network operations can delay cancellation; closing
 our HTTP connection does not guarantee that Ollama stops computation.
+On graceful server shutdown, active HTTP tasks have five seconds to finish before
+cancellation. The server then waits for actual worker cleanup; this is not a
+five-second total shutdown guarantee.
 
 See [REST API contracts, configuration and limitations](docs/API.md) for request
 examples, NDJSON events, administration variables and scope of these guarantees.
@@ -466,7 +469,9 @@ The offline suite covers components, CLI integration and API integration with
 simulated HTTP/encoders/generation. Direct ASGI tests verify incremental output,
 disconnects, back-pressure, exclusive admission and resource cleanup; an isolated
 process test forbids model imports and network access during lightweight endpoint
-checks. These do not replace a real Uvicorn/Ollama/source campaign or establish
+checks. Local-process Uvicorn tests use loopback HTTP, synthetic work and simulated
+blocked output to verify graceful shutdown and worker-owned SQLite cleanup.
+These do not replace a real Ollama/source campaign or establish
 scientific answer quality. Fresh installation of the E5 model remains a separate
 check; tests never download it.
 

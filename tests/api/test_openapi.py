@@ -47,3 +47,10 @@ def test_all_openapi_references_resolve(client):
             for item in value:
                 check(item)
     check(schema)
+
+
+def test_optional_bibliography_is_nullable_but_keys_remain_required(client):
+    reference = client.get("/openapi.json").json()["components"]["schemas"]["DocumentaryReference"]
+    for name in ("title", "authors", "year", "doi"):
+        assert name in reference["required"]
+        assert {item["type"] for item in reference["properties"][name]["anyOf"]} == {"string", "null"}

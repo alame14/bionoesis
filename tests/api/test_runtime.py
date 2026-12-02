@@ -63,7 +63,7 @@ def test_launcher_forces_one_worker_no_reload_and_loopback(monkeypatch):
     monkeypatch.setenv("BIONOESIS_PORT", "8123")
     server.main()
     run.assert_called_once_with("api.app:create_app", factory=True, host="127.0.0.1",
-                                port=8123, workers=1, reload=False)
+                                port=8123, workers=1, reload=False, timeout_graceful_shutdown=5)
 
 
 @pytest.mark.parametrize("stream", [False, True])

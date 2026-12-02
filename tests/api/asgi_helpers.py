@@ -27,6 +27,10 @@ class ASGIConnection:
                 await self.send_hook(message)
             self.messages.append(message)
             self.outgoing.put_nowait(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                # Like Uvicorn/TestClient, receive() can report disconnect after a
+                # normally completed response, without an actual client abort.
+                self.incoming.put_nowait({"type": "http.disconnect"})
 
         self.task = asyncio.create_task(self.app(scope, self.incoming.get, send))
         return self

@@ -111,7 +111,8 @@ def create_app(settings: ServerSettings | None = None):
     @app.exception_handler(HTTPException)
     async def http_error(request, error):
         body = error_response("http_error", "The requested HTTP operation is not available.")
-        return JSONResponse(body.model_dump(mode="json"), status_code=error.status_code)
+        return JSONResponse(body.model_dump(mode="json"), status_code=error.status_code,
+                            headers=error.headers)
 
     @app.get("/api/v1/health", response_model=HealthResponse, tags=["Server"])
     async def health():

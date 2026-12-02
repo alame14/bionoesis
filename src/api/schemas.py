@@ -101,12 +101,12 @@ class DocumentaryReference(PublicModel):
     id: str
     source: Literal["Europe PMC"]
     identifier: str
-    title: str
-    authors: str
-    year: str
+    title: str | None
+    authors: str | None
+    year: str | None
     url: str
     content_type: str
-    doi: str
+    doi: str | None
     provenance: list[Provenance]
     identifiers: Identifiers
     source_records: list[SourceRecord]

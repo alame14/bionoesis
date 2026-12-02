@@ -28,7 +28,7 @@ buffers. The default launcher is the supported configuration. If invoking Uvicor
 directly, retain the factory, **one worker**, loopback binding and no reload:
 
 ```bash
-uvicorn --app-dir src api.app:create_app --factory --host 127.0.0.1 --port 8000 --workers 1
+uvicorn --app-dir src api.app:create_app --factory --host 127.0.0.1 --port 8000 --workers 1 --timeout-graceful-shutdown 5
 ```
 
 ## Server administration
@@ -161,6 +161,13 @@ Reference IDs identify supplied evidence, not automatically verified claims in
 the answer. Documentary scores are semantic similarities, not confidence scores.
 `graph` still uses UniProt annotations, not RDF/SPARQL.
 
+Optional documentary title, authors, year and DOI fields preserve the engine's
+values, including explicit `null` and empty strings. Missing upstream fields keep
+the existing engine defaults (`Untitled` for title, empty strings for the others).
+The public schema accepts these distinctions without altering export 1.3 or
+inventing bibliographic metadata. Invalid non-string, non-null values still fail
+during acquisition, before generation.
+
 `completed` may contain an empty string answer, accompanied by `empty_answer`.
 `no_evidence` has null answer/context/prompt and null generation metrics; it is not
 a technical error. Authorized degraded operation remains a functional result with
@@ -192,6 +199,11 @@ tracebacks, local paths or dependency response bodies.
 Validation and admission failures have no experiment ID. An accepted experiment
 gets a UUID shared with its logs. Status codes from external APIs are not blindly
 copied as BioNoesis HTTP status codes. Generation is never automatically retried.
+HTTP method errors retain the protocol's `Allow` header while using the safe error
+body. If final application logging fails, an already classified pipeline error
+retains its status, code, source and retryability. A logging failure after otherwise
+successful work still prevents a successful result; logging failure itself may
+prevent persistence of any secondary diagnostic.
 
 The supported launcher uses one Uvicorn worker and one calculation thread. Admission
 is immediate and exclusive; lightweight endpoints remain available while busy.
@@ -291,6 +303,26 @@ do not wait for the calculation, but their response time is not a real-time SLA.
 On disconnect, there is no promise of a deliverable terminal event, saved partial
 result or automatic export. Logs correlate the disconnect and eventual outcome by
 experiment ID. Shutdown stops admissions, signals cancellation and waits for real
-worker cleanup; it does not kill a stuck thread, alter swap or terminate Ollama.
-A persistent native/network stall can require operator intervention. No fixed
-shutdown deadline or proof of Ollama task termination is claimed.
+worker cleanup in the following phases with the supported launcher:
+
+1. On the first graceful shutdown signal, Uvicorn stops accepting new connections
+   and gives active HTTP tasks up to **5 seconds** to finish normally.
+2. At expiry, Uvicorn cancels remaining HTTP tasks, including blocked output.
+   Their response adapters request cooperative cancellation, not worker termination.
+3. Uvicorn enters lifespan shutdown. The runner refuses new submissions, requests
+   cancellation of any remaining work and waits for actual worker cleanup before
+   application log handlers are closed.
+
+The five-second setting bounds HTTP draining, **not total shutdown or cancellation
+latency**. Scheduling, cleanup, blocking Requests calls and native work can extend
+the wait. Cancelled HTTP tasks may end without a JSON error or terminal NDJSON
+event; EOF alone is never success. Normal HTTP completion is not logged as a
+client abort even if ASGI subsequently reports `http.disconnect`.
+
+The installed Uvicorn 0.55.0 lifecycle is covered by local-process tests using
+synthetic work, SQLite and simulated blocked output, without Ollama or source calls.
+Uvicorn's default unlimited HTTP drain does not provide the launcher's policy;
+retain `--timeout-graceful-shutdown 5` when launching it directly. Forced repeated
+signals, event-loop/process termination and persistent native/network stalls can
+still require operator intervention. Shutdown does not alter swap, kill a stuck
+thread or terminate Ollama; no fixed total deadline or Ollama termination is claimed.

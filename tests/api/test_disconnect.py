@@ -122,6 +122,51 @@ def test_disconnect_keeps_capacity_until_worker_cleanup(monkeypatch, pipeline, t
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_normal_response_completion_is_not_logged_as_client_abort(pipeline, tmp_path, stream):
+    async def check():
+        path = tmp_path / "server.log"
+        app = create_app(ServerSettings(log_file=path))
+        async with app.router.lifespan_context(app):
+            endpoint = "/api/v1/query/stream" if stream else "/api/v1/query"
+            connection = await ASGIConnection(app, endpoint, BODY).start()
+            await connection.finish()
+            assert connection.status == 200
+            if stream:
+                assert connection.events[-1]["type"] == "completed"
+            else:
+                assert json.loads(connection.content)["result"]["status"] == "completed"
+        assert "event=run_finished" in path.read_text()
+        assert "event=client_disconnected" not in path.read_text()
+    asyncio.run(check())
+
+
+def test_simultaneous_sender_failure_and_disconnect_preserves_sender_error(monkeypatch):
+    from concurrent.futures import Future
+    from api.transport import ExperimentResponse
+    from execution import RunControl
+
+    async def check():
+        finished = asyncio.Event()
+        future, control = Future(), RunControl()
+        future.set_result(None)
+        response = ExperimentResponse(future, control, "synthetic-id")
+
+        async def send_failure(*args):
+            finished.set()
+            raise RuntimeError("synthetic sender failure")
+
+        async def receive():
+            await finished.wait()
+            return {"type": "http.disconnect"}
+
+        monkeypatch.setattr(response, "_send", send_failure)
+        with pytest.raises(RuntimeError, match="synthetic sender failure"):
+            await response({}, receive, None)
+        assert control.cancelled and not future.cancelled()
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("first_stream", [False, True])
 @pytest.mark.parametrize("second_stream", [False, True])
 def test_both_endpoints_share_one_admission_gate(monkeypatch, pipeline, first_stream, second_stream):

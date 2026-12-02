@@ -1,6 +1,7 @@
 """Safe status mapping, degraded recovery and continued operation after failures."""
 
 from datetime import datetime, timedelta, timezone
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -9,9 +10,83 @@ from fastapi.testclient import TestClient
 
 from api.app import create_app
 from cache import CacheConfig, LocalCache
+from errors import ProteinResolutionError
 from settings import ServerSettings
 
 BODY = {"question": "Role?", "protein": "ANXA2", "abstracts_only": True}
+
+
+@pytest.mark.parametrize("endpoint", ["/api/v1/query", "/api/v1/query/stream"])
+def test_method_not_allowed_keeps_protocol_headers_and_safe_body(client, pipeline, endpoint):
+    response = client.get(endpoint)
+    assert response.status_code == 405
+    assert response.headers["allow"] == "POST"
+    assert response.json()["error"]["code"] == "http_error"
+    assert not pipeline.get_calls and not pipeline.post_calls
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("error,status,code,source,retryable", [
+    (requests.Timeout("secret"), 504, "dependency_timeout", "Ollama", True),
+    (requests.ConnectionError("secret"), 503, "dependency_unavailable", "Ollama", True),
+    (ProteinResolutionError("secret"), 422, "invalid_protein", "UniProt", False),
+    (RuntimeError("secret"), 500, "internal_error", None, False),
+])
+def test_final_log_failure_preserves_classified_pipeline_error(
+        monkeypatch, client, pipeline, stream, error, status, code, source, retryable):
+    import application
+    import api.runner
+    from logging_config import LoggingFailure
+
+    original_work = application.answer_direct
+    monkeypatch.setattr(application, "answer_direct", Mock(side_effect=error))
+    original = api.runner.logger.info
+
+    def fail(message, *args):
+        if "run_finished" in message:
+            raise LoggingFailure("secret log failure")
+        return original(message, *args)
+
+    monkeypatch.setattr(api.runner.logger, "info", fail)
+    endpoint = "/api/v1/query/stream" if stream else "/api/v1/query"
+    response = client.post(endpoint, json=BODY)
+    if stream:
+        events = [json.loads(line) for line in response.content.splitlines()]
+        assert response.status_code == 200
+        assert events[-1]["type"] == "error"
+        assert not any(event["type"] == "completed" for event in events)
+        data = events[-1]["data"]
+        assert data["http_status"] == status
+    else:
+        assert response.status_code == status
+        data = response.json()
+    assert data["experiment_id"]
+    assert data["error"]["code"] == code
+    assert data["error"]["source"] == source
+    assert data["error"]["retryable"] is retryable
+    assert "secret" not in response.text
+    assert client.get("/api/v1/health").json()["busy"] is False
+    monkeypatch.setattr(api.runner.logger, "info", original)
+    monkeypatch.setattr(application, "answer_direct", original_work)
+    assert client.post("/api/v1/query", json=BODY).status_code == 200
+
+
+def test_final_log_failure_still_rejects_successful_rest_result(monkeypatch, client, pipeline):
+    import api.runner
+    from logging_config import LoggingFailure
+
+    original = api.runner.logger.info
+
+    def fail(message, *args):
+        if "run_finished" in message:
+            raise LoggingFailure("secret")
+        return original(message, *args)
+
+    monkeypatch.setattr(api.runner.logger, "info", fail)
+    response = client.post("/api/v1/query", json=BODY)
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "logging_failure"
+    assert "result" not in response.json() and "secret" not in response.text
 
 
 @pytest.mark.parametrize("source,mode,error,status", [
