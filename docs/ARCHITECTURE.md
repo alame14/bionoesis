@@ -134,6 +134,14 @@ remain attached to each passage for CLI reference display. There is no global
 prompt-size cap in this mode; text character limits do not prevent encoder token
 truncation. Compatible cached embeddings are reused; ranking is recomputed.
 
+Document and hybrid modes require a complete supported snapshot in the Hugging
+Face Hub cache before retrieval. Resolution is local and honors
+`SENTENCE_TRANSFORMERS_HOME`; loading uses the resolved snapshot with
+`local_files_only=True`. A missing, incomplete, or unsupported snapshot is an
+explicit pipeline error, not an automatic download or model fallback. Direct and
+graph modes do not require the embedding model; see the [README](../README.md#local-models)
+for installation instructions.
+
 ### Graph (structured annotations)
 
 1. Normalize and validate an exact gene symbol or accession.

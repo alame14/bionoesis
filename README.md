@@ -32,8 +32,8 @@ cross-references from UniProt, not independently queried sources.
 
 - Python 3.12 with `pip` and virtual environment support.
 - [Ollama](https://ollama.com/download) with the `qwen3.5:2b` model.
-- Internet access for dependency installation, model downloads, and external
-  knowledge retrieval.
+- Internet access for dependency/model installation and external knowledge
+  retrieval.
 - Sufficient disk space and memory for Python dependencies and local models.
 
 BioNoesis supports CPU-only execution. The initial experiments were conducted
@@ -105,11 +105,21 @@ reachable and that the exact requested model name is installed. It does not pull
 generation models automatically. Generation is non-streaming by default, with
 `think: false`. Use `--stream` for progressive output.
 
-When uncached vectors need to be computed, `document` and `hybrid` can download
+The `document` and `hybrid` modes require a complete local snapshot of
 [`intfloat/multilingual-e5-small`](https://huggingface.co/intfloat/multilingual-e5-small)
-from Hugging Face on first use unless it is already cached. Embedding computation
-is local. `direct` and `graph` do not load the embedding model. Model files are
-stored in the tools' caches, not distributed with this repository.
+before first use. Install it after installing `requirements.txt`, using the
+installed `huggingface_hub` package:
+
+```bash
+python -c 'from huggingface_hub import snapshot_download; snapshot_download("intfloat/multilingual-e5-small")'
+```
+
+This command populates the Hugging Face Hub cache used by BioNoesis' local
+snapshot resolver (or the cache selected by `SENTENCE_TRANSFORMERS_HOME`). The
+application does not download the embedding model during a run. `direct` and
+`graph` do not require this model. If the required snapshot is missing, incomplete,
+or unsupported, document/hybrid retrieval stops with an error; it does not fall
+back to a download or a different model. Embedding computation itself is local.
 
 ## Usage
 
