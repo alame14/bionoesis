@@ -81,7 +81,17 @@ def create_app(settings: ServerSettings | None = None):
         finally:
             try:
                 if runner is not None:
-                    await asyncio.to_thread(runner.close)
+                    closing = asyncio.create_task(asyncio.to_thread(runner.close))
+                    interrupted = False
+                    while not closing.done():
+                        try:
+                            await asyncio.shield(closing)
+                        except asyncio.CancelledError:
+                            # Do not close log handlers while the worker still uses them.
+                            interrupted = True
+                    closing.result()
+                    if interrupted:
+                        raise asyncio.CancelledError
             finally:
                 close_logging(configuration)
 

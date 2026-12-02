@@ -11,6 +11,73 @@ The default address is **http://127.0.0.1:8000**. Interactive OpenAPI documentat
 is at `/docs`, with the machine-readable specification at `/openapi.json`.
 Do not expose this service publicly without a separate security design.
 
+For example, from a separate terminal (these commands perform real experiments):
+
+```bash
+curl http://127.0.0.1:8000/api/v1/health
+curl --header 'Content-Type: application/json' \
+  --data '{"question":"What is the role of ANXA2 in fibrinolysis?","protein":"ANXA2","mode":"graph","language":"en"}' \
+  http://127.0.0.1:8000/api/v1/query
+curl -N --header 'Content-Type: application/json' \
+  --data '{"question":"What is the role of ANXA2 in fibrinolysis?","protein":"ANXA2","mode":"hybrid","language":"en","abstracts_only":true}' \
+  http://127.0.0.1:8000/api/v1/query/stream
+```
+
+`curl -N` disables curl's own output buffering; clients/proxies may have additional
+buffers. The default launcher is the supported configuration. If invoking Uvicorn
+directly, retain the factory, **one worker**, loopback binding and no reload:
+
+```bash
+uvicorn --app-dir src api.app:create_app --factory --host 127.0.0.1 --port 8000 --workers 1
+```
+
+## Server administration
+
+Settings are read from documented environment variables at startup, not from
+request bodies or automatically loaded dotenv files. Positive timeouts/TTL must
+be finite. Boolean values are exactly `true` or `false`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BIONOESIS_HOST` | `127.0.0.1` | Bind address; changing it is an explicit exposure decision |
+| `BIONOESIS_PORT` | `8000` | TCP port, 1–65,535 |
+| `BIONOESIS_OLLAMA_URL` | `http://localhost:11434/api/generate` | Complete generation URL, without credentials, query or fragment |
+| `BIONOESIS_DEFAULT_MODEL` | `qwen3.5:2b` | Default generation model |
+| `BIONOESIS_ALLOWED_MODELS` | `qwen3.5:2b` | Comma-separated allowlist; must include the default model |
+| `BIONOESIS_TIMEOUT` | `300` | Generation connection/read-inactivity timeout, seconds |
+| `BIONOESIS_DOCUMENT_TIMEOUT` | `60` | Per-attempt Europe PMC timeout, seconds |
+| `BIONOESIS_UNIPROT_TIMEOUT` | `60` | Per-attempt UniProt timeout, seconds |
+| `BIONOESIS_CACHE_DIR` | Existing XDG/home application cache | Persistent SQLite directory |
+| `BIONOESIS_CACHE_ENABLED` | `true` | Enable application storage |
+| `BIONOESIS_CACHE_REFRESH` | `false` | Bypass reads and replace entries after validated success |
+| `BIONOESIS_CACHE_TTL_DAYS` | `7` | External-data validity, days |
+| `BIONOESIS_ALLOW_STALE_CACHE` | `false` | Allow compatible expired data after temporary failure only |
+| `BIONOESIS_LOG_LEVEL` | `INFO` | Application log threshold |
+| `BIONOESIS_LOG_FILE` | Unset | Optional **new** UTF-8 server log, created exclusively |
+| `BIONOESIS_STREAM_BUFFER_SIZE` | `64` | Positive maximum pending event count |
+| `BIONOESIS_STREAM_PUT_TIMEOUT` | `5` | Positive publication/startup waiting timeout, seconds |
+
+Stale recovery requires enabled, non-refreshing storage; refresh also requires
+enabled storage. Existing cache format/keys remain compatible. No generated answer
+cache, startup model loading, dependency installation or model download is added.
+The E5 Hub-cache override `SENTENCE_TRANSFORMERS_HOME` retains its existing meaning.
+
+Log parent directories must already exist and the log must not be the cache
+database. Existing log files are refused on restart, not appended or truncated;
+choose a new path or omit the file setting. Default application logs use stderr.
+Application handlers do not reconfigure Uvicorn/root/library handlers. Their
+experiment IDs are explicitly bound in the worker and reset between experiments.
+One application lifespan per process is the supported logging configuration.
+
+Example configuration, without installing or downloading anything:
+
+```bash
+BIONOESIS_PORT=8001 BIONOESIS_LOG_LEVEL=WARNING python src/server.py
+```
+
+The settings separate persistent directories and service URL from client inputs
+to facilitate later deployment. No Docker configuration or deployment is included.
+
 ## Endpoints
 
 | Method | Path | Purpose |

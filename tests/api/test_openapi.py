@@ -29,3 +29,21 @@ def test_stream_openapi_documents_ndjson_event_union_and_json_admission_errors(c
     for code in ("409", "422", "503"):
         assert set(stream["responses"][code]["content"]) == {"application/json"}
     assert schema["components"]["schemas"]["CompletedEvent"]["properties"]["data"]["$ref"].endswith("QueryResponse")
+
+
+def test_all_openapi_references_resolve(client):
+    schema = client.get("/openapi.json").json()
+    def check(value):
+        if isinstance(value, dict):
+            if "$ref" in value:
+                reference = value["$ref"]
+                assert reference.startswith("#/"), reference
+                target = schema
+                for part in reference[2:].split("/"):
+                    target = target[part.replace("~1", "/").replace("~0", "~")]
+            for item in value.values():
+                check(item)
+        elif isinstance(value, list):
+            for item in value:
+                check(item)
+    check(schema)

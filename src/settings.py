@@ -48,6 +48,11 @@ class ServerSettings:
                 raise ValueError("Timeouts and cache TTL must be finite and positive")
         if self.cache.allow_stale and (not self.cache.enabled or self.cache.refresh):
             raise ValueError("Stale recovery requires enabled, non-refreshing cache")
+        if self.cache.refresh and not self.cache.enabled:
+            raise ValueError("Cache refresh requires enabled storage")
+        if (self.log_file is not None
+                and Path(self.log_file).resolve() == (self.cache.path / "cache.sqlite3").resolve()):
+            raise ValueError("Log destination must not target the cache database")
         if type(self.stream_buffer_size) is not int or self.stream_buffer_size <= 0:
             raise ValueError("Stream buffer size must be a positive integer")
         if self.log_level not in ("DEBUG", "INFO", "WARNING", "ERROR"):

@@ -1,10 +1,13 @@
 """Synchronous application service shared by command-line and HTTP adapters."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
 import sys
 import time
+from typing import TYPE_CHECKING
 
 import requests
 
@@ -12,9 +15,14 @@ from cache import LocalCache
 from direct import answer_direct
 from errors import ModelUnavailable
 from instrumentation import RunMetrics
-from llm import OLLAMA_URL
+from llm import GenerationResult, OLLAMA_URL
 from logging_config import LoggingFailure
 from query_options import MODES, QueryOptions
+
+if TYPE_CHECKING:
+    from hybrid import HybridContext
+    from retrieval import Passage
+    from uniprot import Protein
 
 logger = logging.getLogger("bionoesis.application")
 
@@ -24,10 +32,10 @@ class RunOutcome:
     """Retained engine values, without rebuilding evidence or serializing it."""
 
     options: QueryOptions
-    result: object
-    passages: list
-    structured: object
-    hybrid_context: object
+    result: GenerationResult | None
+    passages: list[Passage]
+    structured: Protein | None
+    hybrid_context: HybridContext | None
     duration: float
     timestamp: str
     metrics: RunMetrics

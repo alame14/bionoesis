@@ -4,7 +4,7 @@ BioNoesis is a modular Python application designed to explore
 different knowledge retrieval and generation strategies.
 The architecture separates knowledge acquisition, evidence selection, prompt
 construction, and local language model inference.
-Engine processing is synchronous. The CLI and the API foundation share an
+Engine processing is synchronous. The CLI and API share an
 application service; HTTP work is isolated from the ASGI event loop in a single
 calculation thread. The four retrieval modes share a common Ollama client.
 
@@ -13,7 +13,20 @@ For setup and CLI options, see the [README](../README.md).
 ## Modules and data flow
 
 ```text
-main.py
+main.py ----------------------+
+                              |
+api/app.py -> api/runner.py -> application.py
+                              |
+                              +-- direct.py
+                              +-- document.py -> europe_pmc.py / retrieval.py
+                              +-- graph.py -> uniprot.py
+                              +-- hybrid.py -> uniprot.py / document.py
+
+api/transport.py bridges worker callbacks to ASGI and owns disconnect handling.
+
+Engine dependency details:
+
+application.py
   |
   +-- direct.py
   |
@@ -38,7 +51,9 @@ The application separates mode orchestration, external knowledge acquisition,
 evidence selection, and language model inference.
 
 Retrieval components can be reused independently of answer generation.
-Retrieval failures propagate to the CLI rather than silently changing modes.
+Retrieval failures propagate to the application adapter rather than silently
+changing modes. CLI failures become exit codes; API failures become safe HTTP
+errors or terminal NDJSON error events after stream headers have been sent.
 
 | File | Responsibility |
 |---|---|
@@ -46,8 +61,11 @@ Retrieval failures propagate to the CLI rather than silently changing modes.
 | `src/application.py` | Shared preflight, mode dispatch, per-run resources, timings and retained outcome |
 | `src/query_options.py` | Transport-independent effective options and shared mode/language definitions |
 | `src/settings.py` | Explicit server administration settings; no dependency initialization |
-| `src/api/app.py` | FastAPI factory, lifespan and lightweight health endpoint |
+| `src/api/app.py` | FastAPI factory, lifespan, routes and worker-side result serialization |
 | `src/api/runner.py` | Immediate single-experiment admission and worker-owned resource lifetime |
+| `src/api/transport.py` | Bounded NDJSON bridge, incremental ASGI output and HTTP disconnect ownership |
+| `src/api/schemas.py` | Explicit nested public request/result/error/event contracts and privacy allowlists |
+| `src/api/presenters.py` | Shared-builder projection and safe exception classification |
 | `src/execution.py` | Cooperative cancellation signal, never forced thread termination |
 | `src/direct.py` | Build and execute a prompt without retrieved evidence |
 | `src/europe_pmc.py` | Search Europe PMC; retrieve abstracts/available XML bodies; preserve publication metadata |
@@ -72,7 +90,7 @@ Sentence Transformers (which brings its own model/runtime dependencies), psutil,
 FastAPI, Pydantic and Uvicorn. Pytest and HTTPX are development dependencies.
 No RDFLib or SPARQL stack is used.
 
-## Shared application service and server foundation
+## Shared application service and server lifecycle
 
 `main.py` converts its namespace to immutable `QueryOptions` before invoking
 `application.run_query`. The service neither prints nor exits nor configures
@@ -110,14 +128,37 @@ deadlines. Ollama-side computation cancellation is not guaranteed by HTTP closur
 These guarantees apply to one server instance, not independent CLI processes,
 additional Uvicorn workers/instances, or other Ollama clients.
 
+Both POST routes share the same gate. They return an `ExperimentResponse` ASGI
+adapter, which owns `receive()` for disconnect detection rather than racing a
+framework streaming listener against another reader. The synchronous worker owns
+all pipeline resources. Cancelling an HTTP sender never cancels its concurrent
+future or releases capacity. Shutdown also waits for worker cleanup before removing
+handlers when the lifespan task itself receives cancellation. Forced event-loop
+or process termination cannot offer these graceful-cleanup guarantees.
+
+For streaming, `EventChannel` has bounded capacity and a publication timeout.
+The worker waits until the `started` record has been sent to ASGI before preflight.
+Optional `RunMetrics` progress callbacks expose actual stage boundaries; the
+default collector has no observer or cancellation controller. Engine functions
+remain synchronous and transport-independent. Callback waits can extend parent
+durations, but do not change the original TTFT origin or invent measurements.
+
+Results use the shared schema 1.3 builder followed by Pydantic allowlists, not a
+second evidence serializer. API serialization occurs in the worker, before its
+capacity is released. The final streaming result is emitted only after the worker,
+including final logging, finishes successfully. Selected source evidence remains
+data; arbitrary biological evidence dictionaries are not treated as administrative
+metadata. See [API contracts](API.md) for the public/private field mapping and
+the distinct result `1.0` and event `1.0` contracts. No Replay provider is implemented.
+
 Server handlers are installed once per lifespan. A context variable binds the
 experiment ID explicitly in the worker and resets afterward. CLI handlers retain
 their historical per-invocation lifecycle. Host/root/Uvicorn handlers are not
 reconfigured; application-owned handlers are removed at shutdown.
 
 Lightweight local revision lookup uses `huggingface_hub`, already installed by
-Sentence Transformers, without initializing the encoder. The requirements files
-have no added dependencies. Cache identities include installed encoding-library
+Sentence Transformers, without initializing the encoder. The cache implementation
+requires no additional dependency. Cache identities include installed encoding-library
 versions; no automatic package installation or model download is needed by tests.
 
 ## Main data structures and interfaces
@@ -130,6 +171,8 @@ versions; no automatic package installation or model download is needed by tests
 | `Protein` | Resolved accession, name, gene, organism, reviewed status, annotations, omission count, acquisition provenance; derived entry URL |
 | `HybridContext` | Selected `Protein` and passages, omitted passage count, full prompt character count |
 | `GenerationResult` | Model name, complete answer, optional Ollama timings/tokens, completion reason, retained prompt/context, client TTFT approximation |
+| `QueryOptions` | Immutable effective options; no CLI namespace or HTTP request object |
+| `RunOutcome` | Engine values and one experiment's measurements, for on-demand presentation/export |
 
 `GenerationResult` also retains the final HTTP prompt and optional external evidence
 context. Evidence renderers build that context before generation; the same string
@@ -241,8 +284,9 @@ combining evidence is not guaranteed to improve the answer.
 `llm.generate_answer` prepends a language instruction and posts to
 `http://localhost:11434/api/generate` with the requested model, `stream: false` by default,
 `think: false`, and `options.num_predict`. The default model is `qwen3.5:2b`.
-The endpoint is a source constant, not a CLI setting. Generation is synchronous;
-there is no automatic retry.
+The CLI preserves the source-constant endpoint default. The API passes its
+administratively configured endpoint explicitly, without per-request mutation of
+module globals. Generation is synchronous; there is no automatic retry.
 
 ### Streaming contract
 
@@ -258,8 +302,9 @@ The callback is UI-independent and synchronous. It receives each nonempty
 `response` string exactly once, including spaces/newlines, and is ignored when
 `stream=False`. Streaming without a callback still reconstructs the full answer
 and measures TTFT. A callback exception aborts generation and propagates after
-response closure. This interface is reusable by a future caller; it does not
-implement a REST API, asynchronous adaptation, or web-disconnection handling.
+response closure. The callback itself does not implement HTTP. `api/transport.py`
+provides asynchronous adaptation, versioned events and web-disconnection handling
+without embedding FastAPI dependencies in the engine.
 
 Streaming sets both Ollama's payload `stream: true` and Requests' `stream=True`.
 `iter_lines(chunk_size=1)` avoids the default 512-byte line buffering. Complete

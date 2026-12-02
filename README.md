@@ -6,8 +6,9 @@ BioNoesis is an exploratory research prototype for question answering about huma
 It combines scientific literature from Europe PMC, structured biological knowledge from UniProt, semantic retrieval, and local language model inference.
 The project aims to investigate how different retrieval strategies influence answer quality, source grounding, and computational efficiency.
 
-The v0.1.1 candidate is prepared locally. Automated technical validation does not
-replace the pending live-source campaign or human publication approval.
+The v0.1.2 REST API candidate adds a local FastAPI service alongside the CLI.
+Automated offline validation does not replace the separate real-world API campaign,
+independent review, or human publication approval.
 
 ## Available modes
 
@@ -121,6 +122,40 @@ application does not download the embedding model during a run. `direct` and
 or unsupported, document/hybrid retrieval stops with an error; it does not fall
 back to a download or a different model. Embedding computation itself is local.
 
+## Local REST API
+
+With the dependencies installed, start the API from the repository root:
+
+```bash
+python src/server.py
+```
+
+It binds to **127.0.0.1:8000** by default, with one server worker and one admitted
+experiment at a time. There is no authentication or waiting queue: concurrent
+queries are rejected with HTTP 409. Do not expose it publicly.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/v1/health` | Process liveness and busy state; no service/model checks |
+| GET | `/api/v1/capabilities` | Modes, allowed models, parameter schema and applicability |
+| POST | `/api/v1/query` | Complete structured result |
+| POST | `/api/v1/query/stream` | NDJSON progress, exact text fragments and final result |
+
+OpenAPI is available at `http://127.0.0.1:8000/docs` and `/openapi.json`.
+The API and CLI share orchestration and the existing engine. The API result
+contract is versioned separately from experimental JSON exports, which retain
+schema **1.3**, its structure and its semantics. Public responses omit local paths
+and private transport/cache traces, while preserving selected evidence, provenance,
+context, configuration, metrics and explicit degradation.
+
+Client disconnects request cooperative cancellation, not forced thread termination.
+Capacity stays occupied until the calculation and cleanup actually finish. Native
+encoding/loading and blocking network operations can delay cancellation; closing
+our HTTP connection does not guarantee that Ollama stops computation.
+
+See [REST API contracts, configuration and limitations](docs/API.md) for request
+examples, NDJSON events, administration variables and scope of these guarantees.
+
 ## Usage
 
 Run commands from the repository root with the environment activated:
@@ -229,9 +264,10 @@ documented examples. Language selection affects generation only: questions and
 retrieved evidence are not translated. Automatic language selection can be unreliable.
 
 Without `--abstracts-only`, Europe PMC retrieval attempts available full-text XML
-and otherwise uses abstracts where possible; it does not bypass paywalls. Full-text
-retrieval is implemented and covered with mocked responses, but has not been
-validated against live full-text responses. The examples therefore use abstracts.
+and otherwise uses abstracts where possible; it does not bypass paywalls. Live
+full-text retrieval has been observed in previous validation. Fallback after an
+actual failed acquisition still requires complementary real-world validation.
+The examples use abstracts to keep their acquisition scope limited.
 
 ### Output and error handling
 
@@ -426,10 +462,13 @@ Ollama nor network access or model downloads. Dependency installation still need
 network access unless packages are available locally. They verify software behavior,
 not scientific answer quality or live-service availability.
 
-At v0.1.1 candidate preparation, 375 offline tests passed. They cover components
-and CLI integration with simulated HTTP/encoders/generation, not live end-to-end
-validation. Dependencies were checked in the existing development environment;
-a fresh installation and live full-text/model campaign remain separate checks.
+The offline suite covers components, CLI integration and API integration with
+simulated HTTP/encoders/generation. Direct ASGI tests verify incremental output,
+disconnects, back-pressure, exclusive admission and resource cleanup; an isolated
+process test forbids model imports and network access during lightweight endpoint
+checks. These do not replace a real Uvicorn/Ollama/source campaign or establish
+scientific answer quality. Fresh installation of the E5 model remains a separate
+check; tests never download it.
 
 ## Current limitations
 
@@ -463,6 +502,12 @@ BioNoesis is an early-stage research prototype.
   validation remains a complementary V06 activity.
 - SQLite failures fall back to live acquisition, not guaranteed offline operation.
 - Cold/warm timings are exploratory observations, not controlled speedup measures.
+- API concurrency is process-local; additional server workers, independent CLI
+  processes or other Ollama clients are not coordinated. Multiple workers are unsupported.
+- API cancellation is cooperative, with no strict interruption or shutdown latency
+  guarantee, no automatic partial-result export, and no guarantee of Ollama-side cancellation.
+- Server libraries/native allocators may remain resident between requests. The
+  bounded event channel does not cap source bodies or overall model memory.
 
 See [Exploratory experiments](docs/EXPERIMENTS.md) for detailed observations
 and experimental limitations.
@@ -473,6 +518,8 @@ decision-making.
 ## Documentation
 
 - [Architecture and maintenance guide](docs/ARCHITECTURE.md)
+- [REST API contracts and configuration](docs/API.md)
+- [v0.1.2 candidate release notes](docs/RELEASE_NOTES.md)
 - [Exploratory experiments and limitations](docs/EXPERIMENTS.md)
 
 ## License

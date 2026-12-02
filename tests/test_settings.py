@@ -25,6 +25,7 @@ def test_loopback_defaults_and_no_storage_side_effects(tmp_path, monkeypatch):
     {"ollama_url": "file:///api/generate"}, {"ollama_url": "http://localhost/other"},
     {"log_level": "NOTSET"}, {"cache": CacheConfig(enabled=False, allow_stale=True)},
     {"cache": CacheConfig(refresh=True, allow_stale=True)},
+    {"cache": CacheConfig(enabled=False, refresh=True)},
     {"cache": CacheConfig(ttl_seconds=float("inf"))},
 ])
 def test_invalid_settings_are_rejected(changes):
@@ -50,3 +51,9 @@ def test_environment_booleans_are_explicit(monkeypatch):
     monkeypatch.setenv("BIONOESIS_CACHE_ENABLED", "yes")
     with pytest.raises(ValueError):
         ServerSettings.from_env()
+
+
+def test_log_destination_cannot_alias_cache_database(tmp_path):
+    with pytest.raises(ValueError, match="cache database"):
+        ServerSettings(cache=CacheConfig(tmp_path), log_file=tmp_path / "cache.sqlite3")
+    assert not (tmp_path / "cache.sqlite3").exists()

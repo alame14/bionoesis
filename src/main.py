@@ -31,21 +31,21 @@ def main() -> None:
     parser.add_argument("--cache-dir", type=Path, help="Directory containing the application SQLite cache")
     parser.add_argument("--cache-ttl-days", type=float, default=7, help="External data validity in days (default: 7)")
     parser.add_argument("--allow-stale-cache", action="store_true", help="Allow compatible expired data after temporary source failure")
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="Ollama model to use")
-    parser.add_argument("--timeout", type=float, default=300,
+    parser.add_argument("--model", default=QueryOptions.model, help="Ollama model to use")
+    parser.add_argument("--timeout", type=float, default=QueryOptions.timeout,
                         help="Ollama generation timeout in seconds (default: 300)")
-    parser.add_argument("--max-tokens", type=int, default=1024,
+    parser.add_argument("--max-tokens", type=int, default=QueryOptions.max_tokens,
                         help="Maximum generated tokens (default: 1024)")
     parser.add_argument("--stream", action="store_true", help="Display generation fragments progressively")
-    parser.add_argument("--document-timeout", type=float, default=60,
+    parser.add_argument("--document-timeout", type=float, default=QueryOptions.document_timeout,
                         help="Europe PMC request timeout in seconds (default: 60)")
-    parser.add_argument("--uniprot-timeout", type=float, default=60,
+    parser.add_argument("--uniprot-timeout", type=float, default=QueryOptions.uniprot_timeout,
                         help="UniProt request timeout in seconds (default: 60)")
     parser.add_argument("--mode", choices=MODES, default=QueryOptions.mode)
     parser.add_argument("--language", choices=LANGUAGES, default=QueryOptions.language,
                         help="Answer language (default: same language as question)")
-    parser.add_argument("--limit", type=int, default=10, help="Maximum Europe PMC records (default: 10)")
-    parser.add_argument("--top-k", type=int, default=5, help="Maximum context passages (default: 5)")
+    parser.add_argument("--limit", type=int, default=QueryOptions.limit, help="Maximum Europe PMC records (default: 10)")
+    parser.add_argument("--top-k", type=int, default=QueryOptions.top_k, help="Maximum context passages (default: 5)")
     parser.add_argument("--abstracts-only", action="store_true", help="Use abstracts only instead of available full texts")
     parser.add_argument("--show-context", action="store_true", help="Inspect selected evidence and the exact context")
     parser.add_argument("--export", metavar="PATH", help="Export a completed experiment to a new JSON file")
