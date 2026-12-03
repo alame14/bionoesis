@@ -1,0 +1,26 @@
+services:
+  api:
+    image: bionoesis:0.1.3
+    build:
+      context: .
+      target: runtime
+    environment:
+      BIONOESIS_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:8000:8000"
+  tests:
+    image: bionoesis-test:0.1.3
+    build:
+      context: .
+      target: tests
+    profiles: [test]
+    network_mode: none
+    environment:
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HOME: /tmp/test-home
+      XDG_CACHE_HOME: /tmp/test-cache
+      HF_HOME: /tmp/test-hf
+      BIONOESIS_OLLAMA_URL: http://127.0.0.1:9/api/generate
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

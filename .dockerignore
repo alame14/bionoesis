@@ -1,0 +1,14 @@
+# Allowlist: no local configuration, secrets, models or private artifacts.
+**
+!Dockerfile
+!compose.yaml
+!.dockerignore
+!requirements.txt
+!requirements-dev.txt
+!requirements-docker.lock
+!requirements-docker-dev.lock
+!pyproject.toml
+!src/
+!src/**/*.py
+!tests/
+!tests/**/*.py
