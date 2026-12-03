@@ -75,8 +75,9 @@ Example configuration, without installing or downloading anything:
 BIONOESIS_PORT=8001 BIONOESIS_LOG_LEVEL=WARNING python src/server.py
 ```
 
-The settings separate persistent directories and service URL from client inputs
-to facilitate later deployment. No Docker configuration or deployment is included.
+The settings separate persistent directories and service URL from client inputs.
+For the optional local Docker Compose deployment, including loopback publication,
+host Ollama networking and persistent volumes, see [containers](CONTAINERS.md).
 
 ## Endpoints
 
@@ -132,7 +133,7 @@ There is no cache-maintenance HTTP endpoint and no automatic result persistence.
 
 ## Result contract and experimental export mapping
 
-Versions are independent: application `0.1.2`, HTTP API `1`, public result `1.0`,
+Versions are independent: application `0.1.3`, HTTP API `1`, public result `1.0`,
 experimental export `1.3`.
 
 The response envelope contains `api_version`, `delivery.provider: "live"`, and

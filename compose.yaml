@@ -52,6 +52,7 @@ services:
       HOME: /tmp/test-home
       XDG_CACHE_HOME: /tmp/test-cache
       HF_HOME: /tmp/test-hf
+      BIONOESIS_CONTAINER_TESTS: "1"
       BIONOESIS_OLLAMA_URL: http://127.0.0.1:9/api/generate
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

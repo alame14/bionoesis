@@ -1,0 +1,39 @@
+"""Real image checks, only inside the isolated container test service."""
+
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+
+import pytest
+
+pytestmark = pytest.mark.skipif(os.environ.get("BIONOESIS_CONTAINER_TESTS") != "1",
+                                reason="Requires the isolated Compose tests service")
+
+
+def test_nonroot_network_and_mount_isolation():
+    assert os.getuid() == 10001
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}
+    mounts = Path("/proc/self/mountinfo").read_text().splitlines()
+    assert not any(line.split()[4] in ("/data/cache", "/data/models", "/app") for line in mounts)
+    assert os.environ["HF_HOME"].startswith("/tmp/")
+    assert os.environ["HOME"].startswith("/tmp/")
+    assert not Path("/var/run/docker.sock").exists()
+
+
+def test_no_private_build_artifacts_or_models():
+    root = Path("/app")
+    assert not any((root / name).exists() for name in (
+        ".git", ".env", "AGENTS.md", "opencode.json", "experiments", "sources", "_kenva"))
+    assert not list(Path("/data/models").rglob("model.safetensors"))
+    assert not list(Path("/data/cache").iterdir())
+
+
+def test_cpu_dependency_imports_without_model_acquisition():
+    result = subprocess.run(
+        [sys.executable, "-c", "import torch; from sentence_transformers import SentenceTransformer; "
+         "assert torch.version.cuda is None; assert torch.__version__ == '2.15.0+cpu'"],
+        capture_output=True, text=True, timeout=90,
+    )
+    assert result.returncode == 0, result.stderr

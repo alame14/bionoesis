@@ -21,7 +21,7 @@ def test_health_never_initializes_dependencies(monkeypatch):
     with TestClient(create_app(ServerSettings())) as client:
         response = client.get("/api/v1/health")
         assert response.status_code == 200
-        assert response.json() == {"status": "ok", "version": "0.1.2", "busy": False}
+        assert response.json() == {"status": "ok", "version": "0.1.3", "busy": False}
     forbidden.assert_not_called()
 
 

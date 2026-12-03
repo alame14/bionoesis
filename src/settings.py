@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from cache import CacheConfig
 from llm import DEFAULT_MODEL, OLLAMA_URL
 
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 
 
 @dataclass(frozen=True)

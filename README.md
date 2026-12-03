@@ -6,9 +6,10 @@ BioNoesis is an exploratory research prototype for question answering about huma
 It combines scientific literature from Europe PMC, structured biological knowledge from UniProt, semantic retrieval, and local language model inference.
 The project aims to investigate how different retrieval strategies influence answer quality, source grounding, and computational efficiency.
 
-Version v0.1.2 adds a local FastAPI service alongside the CLI. Technical and
-real-world validation is complete, with one minor observation reservation and
-the earlier validation reservations retained. Publication remains a human decision.
+Version v0.1.3 adds local Docker Compose deployment alongside native development.
+Container implementation and automated validation are prepared; independent
+reviews and the real container campaign remain pending. Earlier validation
+reservations are retained. Publication remains a human decision.
 See the [release notes](docs/RELEASE_NOTES.md) for the validation scope and limits.
 
 ## Available modes
@@ -122,6 +123,31 @@ application does not download the embedding model during a run. `direct` and
 `graph` do not require this model. If the required snapshot is missing, incomplete,
 or unsupported, document/hybrid retrieval stops with an error; it does not fall
 back to a download or a different model. Embedding computation itself is local.
+
+## Docker Compose deployment
+
+Docker Engine and Compose are an alternative to native installation; Ollama stays
+on the host. Review [container deployment](docs/CONTAINERS.md) before starting,
+especially Linux host-Ollama networking, persistent volumes and E5 preparation.
+
+```bash
+docker compose config
+docker compose config tests
+docker compose build api tests
+docker compose run --rm --no-deps tests
+docker compose up -d
+docker compose ps
+docker compose logs --tail 100
+docker compose down
+```
+
+The API is published only on `127.0.0.1:8000`, with one worker. Tests have no
+volumes and no external network. SQLite and E5 use separate named volumes; `down`
+preserves them. Never use `down -v`. Models are not included in images or acquired
+on startup. E5 acquisition requires a separately approved explicit preparation;
+host-gateway does not make a host-loopback-only Ollama listener reachable.
+See [container validation status](docs/CONTAINER_VALIDATION.md) for measured
+technical checks and the real-world checks still pending.
 
 ## Local REST API
 
@@ -531,7 +557,9 @@ decision-making.
 
 - [Architecture and maintenance guide](docs/ARCHITECTURE.md)
 - [REST API contracts and configuration](docs/API.md)
-- [v0.1.2 release notes](docs/RELEASE_NOTES.md)
+- [Release notes](docs/RELEASE_NOTES.md)
+- [Container deployment and offline tests](docs/CONTAINERS.md)
+- [Container validation status](docs/CONTAINER_VALIDATION.md)
 - [Exploratory experiments and limitations](docs/EXPERIMENTS.md)
 
 ## License

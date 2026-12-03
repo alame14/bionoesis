@@ -1,4 +1,27 @@
-# v0.1.2 — Local REST API
+# Release notes
+
+## v0.1.3 — Local container deployment (unreleased)
+
+- Python 3.12.16 slim Bookworm image pinned by digest, CPU-only PyTorch and a
+  non-root runtime; no Conda or model weights in the image.
+- Docker Compose API with loopback publication, one worker, lightweight liveness,
+  init process and an explicit graceful-stop period.
+- Separate persistent SQLite and E5 volumes; API model mount is read-only.
+  Opt-in fresh-cache preparation requires an immutable E5 revision and records a
+  SHA-256 manifest for explicit offline verification.
+- Separate test image, without volumes, personal caches, Ollama or external
+  network; real dependency import and container-isolation smoke tests.
+- Public result **1.0**, NDJSON **1.0**, CLI export **1.3**, engine behavior and
+  conservative memory guards are preserved. Application version becomes 0.1.3.
+
+Automated checks and lightweight deployment checks do not establish real model
+operation. Independent code/tooling reviews, host-Ollama reachability, fresh E5
+acquisition, four-mode inference, cancellation and cold/warm persistence in the
+container remain pending. No new release, tag or publication is declared.
+Earlier reservations are retained. See [deployment](CONTAINERS.md) and
+[validation status](CONTAINER_VALIDATION.md).
+
+## v0.1.2 — Local REST API
 
 Technical and experimental validation is complete, with one minor observation
 reservation and the earlier validation reservations retained below. This document
