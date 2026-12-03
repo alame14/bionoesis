@@ -64,3 +64,72 @@ A read-only `/api/tags` check from the API container should precede real runs;
 it must succeed and list the requested exact model name. Host-local success alone
 does not prove container reachability. During implementation this container-side
 probe was permission-denied and was not bypassed; reachability remains unverified.
+
+## Persistent storage and explicit E5 preparation
+
+Compose creates two project-scoped named volumes, not host bind mounts:
+
+| Volume | API mount | Purpose |
+|---|---|---|
+| `source-cache` | `/data/cache` (read/write) | `cache.sqlite3`, source data and vectors |
+| `e5-models` | `/data/models` (read-only) | Hub snapshots, blob symlinks, revision and integrity manifest |
+
+Image mountpoints are owned by UID/GID 10001, propagated by Docker into newly
+created empty named volumes. Existing volumes are not chowned or repaired at
+startup. If ownership is wrong, stop and arrange a human-reviewed repair or a
+new isolated volume; never run the application as root to hide the problem.
+`docker compose down` preserves named volumes. **Never use `down -v` or prune.**
+Changing the Compose project name selects different volumes, not migration.
+Back up SQLite only while idle/stopped using a SQLite-consistent backup, and
+back up the entire E5 volume, including shared blobs, refs and manifest.
+
+E5 preparation is a separate opt-in service, not part of startup or image build.
+The operator must approve model acquisition first. Select and record an immutable
+40-character lowercase upstream commit SHA; no moving branch is accepted:
+
+```bash
+export BIONOESIS_E5_REVISION=REPLACE_WITH_REVIEWED_40_CHARACTER_COMMIT_SHA
+docker compose config prepare-e5
+docker compose run --rm --no-deps prepare-e5
+docker compose exec -T api python src/prepare_embeddings.py --cache-dir /data/models/hub --verify
+```
+
+The download requires an empty `/data/models/hub`. It checks the supported E5
+recipe, hashes all snapshot files with SHA-256, records the revision and hashes
+in `bionoesis-e5-manifest.json`, then sets the local `refs/main` to that SHA for
+the existing resolver. The API remains offline for Hub access and loads the
+resolved local snapshot only. Reverification is explicit and potentially costly;
+normal requests retain their existing lightweight checks and do not hash weights.
+The manifest detects later byte changes but is not upstream authenticity proof
+and cannot protect against coordinated model/manifest tampering.
+
+On interruption or failure, incomplete data is retained and another preparation
+is refused. Do not clear it automatically: inspect/archive it and explicitly
+select a fresh isolated project/volume for a retry. Do not modify a snapshot while
+the API is using it. Missing E5 does not prevent health/direct/graph operation,
+but document/hybrid requires a complete prepared snapshot.
+
+Preparation and hash checks are tested with synthetic snapshots only. No real E5
+acquisition, model load, or cold/warm persistence campaign has been run here.
+After real preparation, record hashes, run cold/warm queries, recreate with
+`down`/`up -d`, verify hashes again and confirm cache reuse from metrics. Merely
+recreating empty volumes is not proof of SQLite or real-model reuse.
+
+## Resource observations and limits
+
+```bash
+free -h
+docker stats --no-stream
+docker compose exec -T api cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events
+```
+
+The existing application guards are unchanged. Compose imposes no extra memory
+limit: cgroup `memory.max` may be `max`. Setting a limit does not calibrate the
+application's guards. Container `psutil.virtual_memory()` generally reflects host
+memory, not cgroup headroom; `memory.current` includes container processes and
+charged cache, unlike Python RSS. Docker stats may subtract inactive file cache.
+Compare timestamped host availability, Python RSS, cgroup usage/limit/events and
+host Ollama usage separately. None is a continuous peak measurement or a combined
+Python-plus-Ollama budget. Host Ollama is outside this container's cgroup. Missing
+cgroup files on other platforms must be reported, not interpreted as unlimited
+safe memory. Do not lower guards or unload models automatically.
