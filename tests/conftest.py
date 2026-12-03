@@ -15,6 +15,8 @@ from embedding_helpers import snapshot_identity
 
 @pytest.fixture(autouse=True)
 def offline_measurements(monkeypatch, tmp_path):
+    # Default-behavior tests must not inherit host/container administrative URLs.
+    monkeypatch.delenv("BIONOESIS_OLLAMA_URL", raising=False)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")

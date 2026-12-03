@@ -14,8 +14,15 @@
 - Public result **1.0**, NDJSON **1.0**, CLI export **1.3**, engine behavior and
   conservative memory guards are preserved. Application version becomes 0.1.3.
 
+Independent-review corrections add shared CLI/API generation-URL validation,
+an exhaustive container version inventory (including the initial CPU install),
+recipe-only E5 acquisition and manifest-before-reference atomic publication.
+Compose permits a generation URL override; deployment documentation covers the
+reference E5 SHA, optional Linux socket relay, CLI export recovery and the absence
+of CLI/API admission coordination. Dependency artifact hashes remain unpinned.
+
 Automated checks and lightweight deployment checks do not establish real model
-operation. Independent code/tooling reviews, host-Ollama reachability, fresh E5
+operation. Follow-up code/tooling reviews, host-Ollama reachability, fresh E5
 acquisition, four-mode inference, cancellation and cold/warm persistence in the
 container remain pending. No new release, tag or publication is declared.
 Earlier reservations are retained. See [deployment](CONTAINERS.md) and

@@ -4,8 +4,17 @@
 
 The Dockerfile uses Python 3.12.16 on Debian Bookworm, pinned by digest, and
 PyTorch 2.15.0+cpu. Conda is not required inside the image. Shared application
-requirements are unchanged; container constraints pin the main model/API stack.
-These constraints are not a complete hash-locked dependency closure.
+requirements are unchanged. `requirements-docker.lock` records the complete
+runtime distribution inventory from the built Linux/amd64 image, including
+transitive dependencies, pip/setuptools and the initial PyTorch CPU dependency
+closure. `requirements-docker-dev.lock` includes that lock plus the test-only
+distributions. The first CPU-index installation also uses the runtime constraints
+and verifies the installed CPU version before application installation. Subsequent
+installation explicitly installs the complete inventory; an image test compares
+all installed distribution names/versions against both locks (no extras allowed).
+The base image digest is pinned. Distribution versions are exhaustive, but
+wheel/sdist hashes are not: this is not a hash-verified or bit-reproducible build.
+The captured lock is validated on Linux/amd64, not other architectures.
 No model weights are included. The allowlisted build context excludes local
 configuration, agent files, Git history, caches, experiments and private sources.
 The runtime user is UID/GID 10001. Tests have a separate image target.
@@ -44,13 +53,25 @@ liveness (including while busy), not Ollama, model readiness or external sources
 Capabilities and OpenAPI also work without inference or an installed E5 model.
 
 Compose forwards termination through its init process and allows six minutes
-before Docker's forced termination. This is an operational grace period, not a
-guarantee: cooperative cancellation can wait on blocking I/O or native encoding.
+before Docker's forced termination. The earlier planned 120 seconds was shorter
+than the default 300-second generation read timeout: a still-blocking request
+could outlast Docker's stop window before cooperative cleanup. The 360-second
+window leaves the five-second HTTP drain and about 55 seconds of operational
+margin beyond that default timeout. This is a conservative allowance, not a
+measured shutdown bound; configured longer timeouts, an active stream (read
+timeout is inactivity, not total time), retries or native encoding can exceed it.
+It does not guarantee completion before Docker's forced termination.
 The application's five-second HTTP drain is not a total shutdown deadline.
 Inspect logs after shutdown; never assume that Ollama stopped computation.
 
-The configured generation URL is
+The default generation URL is
 `http://host.docker.internal:11434/api/generate`; Linux uses `host-gateway`.
+Compose accepts `BIONOESIS_OLLAMA_URL` from the operator's environment and passes
+it to the API container (empty/unset selects the above default). For example,
+after configuring and reviewing a host relay, set
+`BIONOESIS_OLLAMA_URL=http://host.docker.internal:11435/api/generate` in the shell
+used for `docker compose config` and `docker compose up -d`. Both API and CLI
+validate the URL: HTTP(S), generation path, no credentials, query or fragment.
 **This does not make an Ollama listener bound to host 127.0.0.1 reachable.**
 Before inference, the operator must verify the actual host listener, bridge
 gateway and firewall. If necessary, manually bind Ollama to a dedicated,
@@ -59,6 +80,19 @@ subnet. Do not bind it publicly to `0.0.0.0`, expose port 11434 on the LAN, or u
 host networking. Service/firewall changes require human intervention. If using a
 different host interface, adjust the Compose generation URL after reviewing it.
 No host service settings are changed by this repository.
+
+An optional Linux alternative is a **systemd socket plus
+`systemd-socket-proxyd`** relay: keep Ollama bound to `127.0.0.1:11434`, bind a
+separate socket only to an explicitly selected Docker-reachable host address and
+port (for example 11435), and forward accepted connections to the loopback
+listener. The socket unit owns the listening socket; its paired service uses
+`systemd-socket-proxyd 127.0.0.1:11434` to forward connections. Restrict the relay
+to the intended Docker subnet/interface with host firewall policy; never listen
+on a wildcard/public interface. The correct host address, unit ordering relative
+to Docker and firewall rules depend on the machine. This is possible, not
+mandatory or installed/configured by BioNoesis. A human must create/review any
+units and firewall changes, verify the relay from the API container, and select
+its generation URL. It adds no authentication and must not expose Ollama publicly.
 
 A read-only `/api/tags` check from the API container should precede real runs;
 it must succeed and list the requested exact model name. Host-local success alone
@@ -85,27 +119,44 @@ back up the entire E5 volume, including shared blobs, refs and manifest.
 
 E5 preparation is a separate opt-in service, not part of startup or image build.
 The operator must approve model acquisition first. Select and record an immutable
-40-character lowercase upstream commit SHA; no moving branch is accepted:
+40-character lowercase upstream commit SHA; no moving branch is accepted.
+The reference E5 revision for this deployment is
+`614241f622f53c4eeff9890bdc4f31cfecc418b3`. Recording this reference is not proof
+that it has been downloaded or validated in a fresh container volume:
 
 ```bash
-export BIONOESIS_E5_REVISION=REPLACE_WITH_REVIEWED_40_CHARACTER_COMMIT_SHA
+export BIONOESIS_E5_REVISION=614241f622f53c4eeff9890bdc4f31cfecc418b3
 docker compose config prepare-e5
 docker compose run --rm --no-deps prepare-e5
 docker compose exec -T api python src/prepare_embeddings.py --cache-dir /data/models/hub --verify
 ```
 
-The download requires an empty `/data/models/hub`. It checks the supported E5
-recipe, hashes all snapshot files with SHA-256, records the revision and hashes
-in `bionoesis-e5-manifest.json`, then sets the local `refs/main` to that SHA for
-the existing resolver. The API remains offline for Hub access and loads the
+The download requires an empty `/data/models/hub`. Acquisition is restricted to
+the exact `REQUIRED_FILES` and `OPTIONAL_FILES` lists in `src/embedding_model.py`:
+Transformer/tokenizer/mean-pooling/Normalize configuration and `model.safetensors`.
+It excludes ONNX, OpenVINO and alternate PyTorch weights, rather than downloading
+the entire model repository. It checks the supported recipe, hashes the downloaded
+snapshot files with SHA-256, exclusively writes and flushes the revision/hash
+manifest `bionoesis-e5-manifest.json`, then rereads and verifies it. Only then is
+a complete staged `refs/.main.pending` atomically hard-linked to `refs/main`,
+without replacing an existing reference, and the staging name removed. The local
+resolver cannot select the new snapshot through `main` before this publication
+point. This requires same-filesystem hard-link support (standard Docker local
+volumes); an unsupported operation fails without overwriting existing data.
+The API remains offline for Hub access and loads the
 resolved local snapshot only. Reverification is explicit and potentially costly;
 normal requests retain their existing lightweight checks and do not hash weights.
 The manifest detects later byte changes but is not upstream authenticity proof
 and cannot protect against coordinated model/manifest tampering.
 
-On interruption or failure, incomplete data is retained and another preparation
-is refused. Do not clear it automatically: inspect/archive it and explicitly
-select a fresh isolated project/volume for a retry. Do not modify a snapshot while
+On interruption or failure before publication, partial model/manifest or staging
+data is retained, no new `refs/main` is published, and another preparation is
+refused. An interruption after the atomic publication point can leave the staging
+name beside a complete, verified manifest/reference: inspect and run `--verify`,
+not preparation again. This is a consistency protocol, not a transactional
+power-loss recovery or authenticity guarantee. Do not clear data automatically:
+inspect/archive it and explicitly select a fresh isolated project/volume for a
+retry. Do not modify a snapshot while
 the API is using it. Missing E5 does not prevent health/direct/graph operation,
 but document/hybrid requires a complete prepared snapshot.
 
@@ -114,6 +165,42 @@ acquisition, model load, or cold/warm persistence campaign has been run here.
 After real preparation, record hashes, run cold/warm queries, recreate with
 `down`/`up -d`, verify hashes again and confirm cache reuse from metrics. Merely
 recreating empty volumes is not proof of SQLite or real-model reuse.
+
+## Containerized CLI and exports
+
+The CLI honors `BIONOESIS_OLLAMA_URL` as well as native default
+`http://localhost:11434/api/generate` when that variable is absent. A CLI executed
+inside the Compose API service inherits the configured host/relay generation URL;
+its `/api/tags` preflight and generation use the same validated endpoint. Other
+API-only settings are not automatically CLI options: select persistent CLI
+storage explicitly with `--cache-dir /data/cache`.
+
+**CLI processes do not participate in API admission.** The one-experiment gate
+is process-local: it does not coordinate a separately executed CLI, another
+container or another Ollama client. Do not run real CLI work while the API is
+handling a query; arrange exclusive human-controlled use. In particular,
+`docker compose exec` does not acquire the API's lock.
+
+After separately approving real inference and ensuring the API is idle, an
+example using the running API container is:
+
+```bash
+docker compose exec -T api python src/main.py --help
+docker compose exec -T api python src/main.py --mode direct --language en --protein ANXA2 --question "What is the role of ANXA2 in fibrinolysis?" --cache-dir /data/cache --export /tmp/anxa2-direct-01.json
+docker compose cp api:/tmp/anxa2-direct-01.json experiments/anxa2-direct-01.json
+```
+
+The final two commands perform real generation and copy its private export;
+they are documentation, not operations performed during implementation/review
+corrections. Choose fresh container and host filenames and create the host
+`experiments/` directory beforehand. CLI exclusive creation protects the container
+file, but `compose cp` may overwrite an existing host file: check its absence
+manually before copying. `/tmp` exports disappear on container recreation; copy
+them before `down`, or deliberately export to a fresh path under `/data/cache`
+for persistence and copy it out later. Keep exports private and out of Git.
+CLI schema remains 1.3. Add `--stream`, `--show-context` or a fresh `--log-file`
+as needed; retrieve log files in the same way. These commands do not make a
+missing E5 snapshot or inaccessible Ollama ready automatically.
 
 ## Resource observations and limits
 

@@ -1,9 +1,10 @@
 """Transport-independent query options and shared CLI/API defaults."""
 
 from dataclasses import dataclass, field, fields
+import os
 
 from cache import CacheConfig
-from llm import DEFAULT_MODEL, OLLAMA_URL
+from llm import DEFAULT_MODEL, OLLAMA_URL, validate_ollama_url
 
 MODE_SOURCES = {"direct": (), "document": ("Europe PMC",), "graph": ("UniProt",),
                 "hybrid": ("Europe PMC", "UniProt")}
@@ -34,5 +35,8 @@ class QueryOptions:
     @classmethod
     def from_namespace(cls, namespace):
         """Adapt a CLI namespace once; never pass it to the application service."""
-        return cls(**{item.name: getattr(namespace, item.name)
-                      for item in fields(cls) if hasattr(namespace, item.name)})
+        values = {item.name: getattr(namespace, item.name)
+                  for item in fields(cls) if hasattr(namespace, item.name)}
+        values.setdefault("endpoint", os.environ.get("BIONOESIS_OLLAMA_URL", OLLAMA_URL))
+        validate_ollama_url(values["endpoint"])
+        return cls(**values)

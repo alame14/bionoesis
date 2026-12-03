@@ -8,8 +8,9 @@ WORKDIR /app
 
 # CPU wheels avoid the CUDA runtime and do not include model weights.
 COPY requirements.txt requirements-docker.lock ./
-RUN python -m pip install torch==2.15.0+cpu --index-url https://download.pytorch.org/whl/cpu \
-    && python -m pip install -r requirements.txt -c requirements-docker.lock \
+RUN python -m pip install torch==2.15.0+cpu -c requirements-docker.lock --index-url https://download.pytorch.org/whl/cpu \
+    && python -c "import torch; assert torch.__version__ == '2.15.0+cpu' and torch.version.cuda is None" \
+    && python -m pip install -r requirements.txt -r requirements-docker.lock \
     && python -m pip check \
     && groupadd --gid 10001 bionoesis \
     && useradd --uid 10001 --gid 10001 --create-home bionoesis \
@@ -23,7 +24,7 @@ CMD ["python", "src/server.py"]
 FROM runtime AS tests
 USER root
 COPY requirements-dev.txt requirements-docker-dev.lock ./
-RUN python -m pip install -r requirements-dev.txt -c requirements-docker.lock -c requirements-docker-dev.lock \
+RUN python -m pip install -r requirements-dev.txt -r requirements-docker-dev.lock \
     && python -m pip check
 COPY tests/ ./tests/
 COPY pyproject.toml ./

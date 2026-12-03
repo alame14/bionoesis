@@ -78,6 +78,9 @@ BIONOESIS_PORT=8001 BIONOESIS_LOG_LEVEL=WARNING python src/server.py
 The settings separate persistent directories and service URL from client inputs.
 For the optional local Docker Compose deployment, including loopback publication,
 host Ollama networking and persistent volumes, see [containers](CONTAINERS.md).
+`BIONOESIS_OLLAMA_URL` is also honored by the CLI; this does not extend API
+admission to independent CLI processes. Run them exclusively, not concurrently
+with an API experiment.
 
 ## Endpoints
 

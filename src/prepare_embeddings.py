@@ -7,10 +7,11 @@ not an untrusted upstream or coordinated modification of model and manifest.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 
-from embedding_model import EMBEDDING_MODEL, inspect_snapshot
+from embedding_model import EMBEDDING_MODEL, REQUIRED_FILES, OPTIONAL_FILES, inspect_snapshot
 
 REPOSITORY = "models--intfloat--multilingual-e5-small"
 MANIFEST = "bionoesis-e5-manifest.json"
@@ -29,8 +30,8 @@ def snapshot_hashes(snapshot, hub):
     return hashes
 
 
-def verify(cache_dir):
-    """Verify local recipe and all recorded bytes without network or model loads."""
+def _verified_manifest(cache_dir):
+    """Check the complete manifest before publishing a resolver-visible reference."""
     hub = Path(cache_dir)
     manifest = json.loads((hub / MANIFEST).read_text(encoding="utf-8"))
     revision = manifest.get("revision", "")
@@ -41,9 +42,29 @@ def verify(cache_dir):
     inspect_snapshot(snapshot)
     if snapshot_hashes(snapshot, hub) != manifest.get("sha256"):
         raise ValueError("E5 snapshot integrity mismatch")
-    if (hub / REPOSITORY / "refs/main").read_text(encoding="utf-8").strip() != revision:
+    return manifest
+
+
+def verify(cache_dir):
+    """Verify local recipe and all recorded bytes without network or model loads."""
+    manifest = _verified_manifest(cache_dir)
+    reference = Path(cache_dir) / REPOSITORY / "refs/main"
+    if reference.read_text(encoding="utf-8").strip() != manifest["revision"]:
         raise ValueError("E5 main reference does not match the prepared revision")
     return manifest
+
+
+def _publish_reference(reference, revision):
+    """Publish a complete main ref atomically without replacing existing data."""
+    reference.parent.mkdir(parents=True, exist_ok=True)
+    pending = reference.with_name(".main.pending")
+    with pending.open("x", encoding="utf-8") as stream:
+        stream.write(revision)
+        stream.flush()
+        os.fsync(stream.fileno())
+    # Same-filesystem hard linking is atomic and refuses an existing destination.
+    os.link(pending, reference)
+    pending.unlink()
 
 
 def prepare(cache_dir, revision):
@@ -58,20 +79,22 @@ def prepare(cache_dir, revision):
         raise ValueError("Preparation requires an empty Hub cache; existing data is preserved")
     from huggingface_hub import snapshot_download
 
-    snapshot = Path(snapshot_download(EMBEDDING_MODEL, revision=revision, cache_dir=str(hub)))
+    snapshot = Path(snapshot_download(EMBEDDING_MODEL, revision=revision, cache_dir=str(hub),
+                                     allow_patterns=[*REQUIRED_FILES, *OPTIONAL_FILES]))
     expected = hub / REPOSITORY / "snapshots" / revision
     if snapshot.absolute() != expected.absolute():
         raise ValueError("Downloaded snapshot does not match the selected cache and revision")
     inspect_snapshot(snapshot)
     manifest = {"schema_version": 1, "model": EMBEDDING_MODEL, "revision": revision,
                 "sha256": snapshot_hashes(snapshot, hub)}
-    reference = hub / REPOSITORY / "refs/main"
-    reference.parent.mkdir(parents=True, exist_ok=True)
-    with reference.open("x", encoding="utf-8") as stream:
-        stream.write(revision)
     with (hub / MANIFEST).open("x", encoding="utf-8") as stream:
         json.dump(manifest, stream, indent=2, sort_keys=True)
         stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    _verified_manifest(hub)
+    # The existing resolver sees this snapshot only after manifest verification.
+    _publish_reference(hub / REPOSITORY / "refs/main", revision)
     return verify(hub)
 
 

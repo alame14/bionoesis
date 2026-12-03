@@ -6,7 +6,7 @@ services:
       target: runtime
     environment:
       BIONOESIS_HOST: 0.0.0.0
-      BIONOESIS_OLLAMA_URL: http://host.docker.internal:11434/api/generate
+      BIONOESIS_OLLAMA_URL: "${BIONOESIS_OLLAMA_URL:-http://host.docker.internal:11434/api/generate}"
       BIONOESIS_CACHE_DIR: /data/cache
       SENTENCE_TRANSFORMERS_HOME: /data/models/hub
       HF_HOME: /data/models

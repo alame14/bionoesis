@@ -4,10 +4,9 @@ from dataclasses import dataclass, field
 import math
 import os
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from cache import CacheConfig
-from llm import DEFAULT_MODEL, OLLAMA_URL
+from llm import DEFAULT_MODEL, OLLAMA_URL, validate_ollama_url
 
 VERSION = "0.1.3"
 
@@ -31,13 +30,7 @@ class ServerSettings:
     def __post_init__(self):
         if not self.host or type(self.port) is not int or not 1 <= self.port <= 65535:
             raise ValueError("Invalid server address or port")
-        url = urlsplit(self.ollama_url)
-        if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
-                or url.password is not None or url.query or url.fragment
-                or not url.path.endswith("/api/generate")):
-            raise ValueError("Ollama URL must end with /api/generate and contain no credentials or query")
-        # Accessing port also validates malformed numeric URL ports, without I/O.
-        url.port
+        validate_ollama_url(self.ollama_url)
         if (not self.allowed_models or any(not isinstance(model, str) or not model.strip()
                                            for model in self.allowed_models)
                 or self.default_model not in self.allowed_models):

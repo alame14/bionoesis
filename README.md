@@ -8,7 +8,8 @@ The project aims to investigate how different retrieval strategies influence ans
 
 Version v0.1.3 adds local Docker Compose deployment alongside native development.
 Container implementation and automated validation are prepared; independent
-reviews and the real container campaign remain pending. Earlier validation
+review corrections are implemented, while follow-up/tooling reviews and the real
+container campaign remain pending. Earlier validation
 reservations are retained. Publication remains a human decision.
 See the [release notes](docs/RELEASE_NOTES.md) for the validation scope and limits.
 
@@ -103,7 +104,9 @@ ollama pull qwen3.5:2b
 ollama list
 ```
 
-BioNoesis connects to `http://localhost:11434`. The CLI checks that Ollama is
+BioNoesis connects to `http://localhost:11434` by default. The CLI and API accept
+the administrative `BIONOESIS_OLLAMA_URL` generation URL override (ending in
+`/api/generate`, without credentials, query or fragment). The CLI checks that Ollama is
 reachable and that the exact requested model name is installed. It does not pull
 generation models automatically. Generation is non-streaming by default, with
 `think: false`. Use `--stream` for progressive output.

@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import time
+from urllib.parse import urlsplit
 
 import requests
 from instrumentation import RunMetrics
@@ -15,6 +16,17 @@ logger = logging.getLogger("bionoesis.llm")
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 DEFAULT_MODEL = "qwen3.5:2b"
+
+
+def validate_ollama_url(endpoint):
+    """Validate the shared administrative generation URL without performing I/O."""
+    url = urlsplit(endpoint)
+    if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
+            or url.password is not None or url.query or url.fragment
+            or not url.path.endswith("/api/generate")):
+        raise ValueError("Ollama URL must end with /api/generate and contain no credentials or query")
+    # Accessing port also validates malformed numeric URL ports, without I/O.
+    url.port
 
 
 class OllamaGenerationError(RuntimeError):
