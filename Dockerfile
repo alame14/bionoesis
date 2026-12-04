@@ -27,6 +27,7 @@ COPY requirements-dev.txt requirements-docker-dev.lock ./
 RUN python -m pip install -r requirements-dev.txt -r requirements-docker-dev.lock \
     && python -m pip check
 COPY tests/ ./tests/
+COPY scripts/ ./scripts/
 COPY pyproject.toml ./
 COPY Dockerfile compose.yaml .dockerignore ./
 USER 10001:10001

@@ -1,6 +1,8 @@
 services:
   api:
-    image: bionoesis:0.1.3
+    image: "${BIONOESIS_RUNTIME_IMAGE:-bionoesis:0.1.3}"
+    labels:
+      io.bionoesis.validation.owner: "${BIONOESIS_VALIDATION_OWNER:-}"
     build:
       context: .
       target: runtime
@@ -30,7 +32,9 @@ services:
       start_period: 10s
       retries: 3
   prepare-e5:
-    image: bionoesis:0.1.3
+    image: "${BIONOESIS_RUNTIME_IMAGE:-bionoesis:0.1.3}"
+    labels:
+      io.bionoesis.validation.owner: "${BIONOESIS_VALIDATION_OWNER:-}"
     profiles: [prepare]
     command: [python, src/prepare_embeddings.py, --cache-dir, /data/models/hub, --revision, "${BIONOESIS_E5_REVISION:-}"]
     environment:
@@ -40,7 +44,9 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
   tests:
-    image: bionoesis-test:0.1.3
+    image: "${BIONOESIS_TEST_IMAGE:-bionoesis-test:0.1.3}"
+    labels:
+      io.bionoesis.validation.owner: "${BIONOESIS_VALIDATION_OWNER:-}"
     build:
       context: .
       target: tests
@@ -58,4 +64,12 @@ services:
     security_opt: [no-new-privileges:true]
 volumes:
   source-cache:
+    labels:
+      io.bionoesis.validation.owner: "${BIONOESIS_VALIDATION_OWNER:-}"
   e5-models:
+    labels:
+      io.bionoesis.validation.owner: "${BIONOESIS_VALIDATION_OWNER:-}"
+networks:
+  default:
+    labels:
+      io.bionoesis.validation.owner: "${BIONOESIS_VALIDATION_OWNER:-}"

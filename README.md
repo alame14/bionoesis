@@ -7,10 +7,10 @@ It combines scientific literature from Europe PMC, structured biological knowled
 The project aims to investigate how different retrieval strategies influence answer quality, source grounding, and computational efficiency.
 
 Version v0.1.3 adds local Docker Compose deployment alongside native development.
-Container implementation and automated validation are prepared; independent
-review corrections are implemented, while follow-up/tooling reviews and the real
-container campaign remain pending. Earlier validation
-reservations are retained. Publication remains a human decision.
+The application reference `8a2cea8` completed real container qualification with
+two minor observation reservations. Reusable smoke/full validation scripts are
+implemented separately; their independent review and real trials remain pending.
+Earlier validation reservations are retained. Publication remains a human decision.
 See the [release notes](docs/RELEASE_NOTES.md) for the validation scope and limits.
 
 ## Available modes
@@ -149,8 +149,17 @@ volumes and no external network. SQLite and E5 use separate named volumes; `down
 preserves them. Never use `down -v`. Models are not included in images or acquired
 on startup. E5 acquisition requires a separately approved explicit preparation;
 host-gateway does not make a host-loopback-only Ollama listener reachable.
-See [container validation status](docs/CONTAINER_VALIDATION.md) for measured
-technical checks and the real-world checks still pending.
+Two reusable procedures are available, without Conda or an application install:
+
+```bash
+scripts/docker-smoke-test.sh --help
+scripts/docker-validation.sh --dry-run
+```
+
+Real execution requires separate authorization. They use a permanent, owned
+validation workspace, preserve E5/SQLite, and leave nominal image tags untouched.
+See [container validation](docs/CONTAINER_VALIDATION.md) for prerequisites, the
+five-generation full procedure, opt-in Ollama unloading, resume and exit codes.
 
 ## Local REST API
 

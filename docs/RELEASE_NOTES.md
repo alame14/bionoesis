@@ -21,10 +21,20 @@ Compose permits a generation URL override; deployment documentation covers the
 reference E5 SHA, optional Linux socket relay, CLI export recovery and the absence
 of CLI/API admission coordination. Dependency artifact hashes remain unpinned.
 
-Automated checks and lightweight deployment checks do not establish real model
-operation. Follow-up code/tooling reviews, host-Ollama reachability, fresh E5
-acquisition, four-mode inference, cancellation and cold/warm persistence in the
-container remain pending. No new release, tag or publication is declared.
+The application reference `8a2cea8` completed a real Linux/CPU container campaign:
+12 scenarios passed, with two partially unobserved disconnect-specific concurrency
+windows accepted as minor reservations. Host-Ollama access, fresh E5 preparation,
+four modes and populated-cache persistence were demonstrated. Historical native
+regression reported 773 passing tests (four image-only skips), and the isolated
+container regression 777 passing tests. This is not a new-host installation or
+scientific-accuracy claim.
+
+Reusable `scripts/docker-smoke-test.sh` and `scripts/docker-validation.sh` add a
+dedicated persistent workspace, stable isolated image tags, a five-generation
+sequential full path, verified checkpoints/resume and optional operator-exclusive
+Ollama unloading. The host runner uses only Python's standard library. Their
+synthetic tests are distinct from the pending independent review and real trials
+of this new tooling. No new release, tag or publication is declared.
 Earlier reservations are retained. See [deployment](CONTAINERS.md) and
 [validation status](CONTAINER_VALIDATION.md).
 

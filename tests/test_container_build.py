@@ -32,3 +32,21 @@ def test_initial_cpu_install_uses_the_complete_lock():
     assert "torch==2.15.0+cpu -c requirements-docker.lock" in initial_install
     assert "--index-url https://download.pytorch.org/whl/cpu" in initial_install
     assert "torch.version.cuda is None" in runtime
+
+
+def test_validation_tooling_only_in_test_image():
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    runtime, tests = dockerfile.split("FROM runtime AS tests")
+    assert "COPY scripts/" not in runtime
+    assert "COPY scripts/ ./scripts/" in tests
+    allowed = (ROOT / ".dockerignore").read_text().splitlines()
+    assert "!scripts/*.py" in allowed and "!scripts/*.sh" in allowed
+    assert "!experiments/" not in allowed
+
+
+def test_nominal_compose_defaults_preserved_with_validation_parameters():
+    compose = (ROOT / "compose.yaml").read_text()
+    assert compose.count('${BIONOESIS_RUNTIME_IMAGE:-bionoesis:0.1.3}') == 2
+    assert '${BIONOESIS_TEST_IMAGE:-bionoesis-test:0.1.3}' in compose
+    assert '"127.0.0.1:8000:8000"' in compose
+    assert "io.bionoesis.validation.owner:" in compose

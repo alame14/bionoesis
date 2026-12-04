@@ -96,8 +96,9 @@ its generation URL. It adds no authentication and must not expose Ollama publicl
 
 A read-only `/api/tags` check from the API container should precede real runs;
 it must succeed and list the requested exact model name. Host-local success alone
-does not prove container reachability. During implementation this container-side
-probe was permission-denied and was not bypassed; reachability remains unverified.
+does not prove container reachability. The original implementation probe was
+permission-denied and was not bypassed; a subsequently authorized real campaign
+qualified reachability on `8a2cea8`. Each new validation checks it again.
 
 ## Persistent storage and explicit E5 preparation
 
@@ -121,8 +122,9 @@ E5 preparation is a separate opt-in service, not part of startup or image build.
 The operator must approve model acquisition first. Select and record an immutable
 40-character lowercase upstream commit SHA; no moving branch is accepted.
 The reference E5 revision for this deployment is
-`614241f622f53c4eeff9890bdc4f31cfecc418b3`. Recording this reference is not proof
-that it has been downloaded or validated in a fresh container volume:
+`614241f622f53c4eeff9890bdc4f31cfecc418b3`. This revision was acquired and verified
+in the historical real campaign. Recording it is not authorization to download
+it again or proof that a new volume is ready:
 
 ```bash
 export BIONOESIS_E5_REVISION=614241f622f53c4eeff9890bdc4f31cfecc418b3
@@ -160,9 +162,9 @@ retry. Do not modify a snapshot while
 the API is using it. Missing E5 does not prevent health/direct/graph operation,
 but document/hybrid requires a complete prepared snapshot.
 
-Preparation and hash checks are tested with synthetic snapshots only. No real E5
-acquisition, model load, or cold/warm persistence campaign has been run here.
-After real preparation, record hashes, run cold/warm queries, recreate with
+The historical `8a2cea8` campaign demonstrated fresh E5 acquisition and populated
+SQLite/E5 reuse after recreation. A new workspace still needs its own explicit
+preparation and verification. Record hashes, run cold/warm queries, recreate with
 `down`/`up -d`, verify hashes again and confirm cache reuse from metrics. Merely
 recreating empty volumes is not proof of SQLite or real-model reuse.
 
@@ -219,4 +221,17 @@ Compare timestamped host availability, Python RSS, cgroup usage/limit/events and
 host Ollama usage separately. None is a continuous peak measurement or a combined
 Python-plus-Ollama budget. Host Ollama is outside this container's cgroup. Missing
 cgroup files on other platforms must be reported, not interpreted as unlimited
-safe memory. Do not lower guards or unload models automatically.
+safe memory. Do not lower guards. The application does not unload models
+automatically. The separate [validation procedures](CONTAINER_VALIDATION.md)
+offer explicit, operator-exclusive unloading only after confirmed normal completion.
+
+## Dedicated validation resources
+
+`BIONOESIS_RUNTIME_IMAGE`, `BIONOESIS_TEST_IMAGE` and
+`BIONOESIS_VALIDATION_OWNER` are Compose-only administration inputs used by the
+reusable scripts. Their defaults preserve the ordinary image names and deployment.
+The scripts set dedicated stable tags and owner labels, disable ambient dotenv
+loading, verify the resolved configuration and never rebuild nominal image tags.
+No application API, engine behavior, worker count or storage format changes.
+The permanent validation workspace reuses its own E5 and SQLite volumes; never
+point these procedures at an ordinary deployment or historical campaign.

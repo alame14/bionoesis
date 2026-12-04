@@ -1,117 +1,332 @@
-# Container validation status
+# Reusable local container validation
 
-Implementation checks on 2026-12-03 are separate from the pending real-world
-container campaign. Independent code review of the initial implementation was
-favorable subject to the corrections below; their follow-up review and the
-private tooling review remain pending. This is not a release approval or
-milestone closure.
+## Status and scope
 
-## Independent-review corrections
+The application reference `8a2cea8` was qualified on Linux/CPU on December 3–4,
+2026: 12 scenarios passed and two disconnect-specific concurrency windows were
+partially not observed. Cooperative cancellation and recovery were observed;
+general concurrent rejection passed. These remain minor observation reservations,
+not silently completed tests. Historical checks reported 773 native tests passing
+(four image-only skips) and 777 isolated image tests passing. Fresh E5 preparation
+and populated SQLite/E5 persistence were demonstrated in that campaign.
 
-- CLI: the validated `BIONOESIS_OLLAMA_URL` now controls both `/api/tags` preflight
-  and generation, including streaming and export provenance. Native defaults,
-  API contracts and CLI export 1.3 remain unchanged.
-- Dependencies: the complete built-image runtime inventory and test additions are
-  pinned, including the dependencies installed by the first CPU-index step.
-  Initial CPU version/import checks and exact installed-inventory tests detect
-  omissions and drift. Artifact hashes remain unpinned; Linux/amd64 is the tested
-  platform.
-- E5: acquisition selects only the existing required/optional recipe files.
-  Manifest writing, flushing and verification precede atomic, no-overwrite
-  publication of `refs/main`. Synthetic failures/interruption tests preserve
-  incomplete data without publishing a new reference.
-- Compose: the generation URL is environment-overridable with its existing
-  default. Default resolved configuration and interpolation variables are
-  inspected; executing the environment-prefixed override check was denied by
-  permissions and was not attempted via another mechanism.
-- Documentation: the six-minute stop allowance, reference E5 SHA, optional Linux
-  socket relay, CLI exports and lack of CLI/API admission coordination are explicit.
+The reusable procedures below are a **separate implementation**. Synthetic tests
+do not establish their real Docker behavior. Independent review and separately
+authorized real smoke/full trials are required before qualification. No release
+or publication is implied. These procedures do not repeat the historical campaign's
+disconnects, active shutdowns, fine concurrency windows, CLI exports or error matrix.
 
-Correction verification on 2026-12-03:
+## Prerequisites and authority
 
-- Targeted CLI/E5/settings/orchestration/build checks: **78 passed**.
-- Complete native regression: **773 passed, 4 skipped** (image-only checks).
-- Complete isolated container regression: **777 passed**, including the exact
-  inventory of **55 runtime distributions plus 5 test-only additions**.
-- Both images rebuilt successfully; the initial constrained CPU installation and
-  its Torch version/CPU assertion passed. The early Torch import warns that NumPy
-  is not installed yet; subsequent application installation supplies the pinned
-  NumPy and the final full dependency-import test passes.
-- Native, build-time and running-API `pip check` succeed. The rebuilt API's
-  installed runtime inventory matches the recorded 55 versions.
-- API runs as UID/GID 10001, healthy, published on `127.0.0.1:8000` only; health,
-  capabilities and OpenAPI return HTTP 200 without inference.
-- Inspected image IDs: runtime `a16dd7d533b1` (2,062,001,317 bytes), tests
-  `71fa8ac4e2c4` (2,071,452,222 bytes), uncompressed sizes. These identify the
-  inspected local builds, not a byte-for-byte rebuild guarantee.
-- Default API/tests/preparation Compose configurations and declared interpolation
-  defaults are valid. The separately attempted override execution remains
-  permission-blocked as described above; no workaround was used.
-- No real E5 acquisition, inference, system reconfiguration or campaign was run.
-  No private validation tooling or management documents were modified.
+- Linux, Bash, Python 3.12+ (standard library only), Docker Engine and Compose.
+  No Conda, application installation, Kenva directory, curl or Ollama CLI is needed.
+- The reviewed local daemon at `unix:///var/run/docker.sock`; Docker Desktop,
+  remote daemons and other socket layouts are not supported by this procedure.
+- Review `Dockerfile` and `compose.yaml` before authorizing real work. The runner
+  resolves and checks the repository Compose configuration before construction.
+- The API's configured loopback port must be free (currently `127.0.0.1:8000`).
+  Do not stop a nominal deployment to make room automatically.
+- Host Ollama must be reachable **from the API container**, with the exact requested
+  model installed. The host/relay generation URL must be
+  `http://host.docker.internal:PORT/api/generate`, with no credentials or query.
+  No Ollama service, firewall, group membership or host listener is configured here.
+- Full validation requires operator-exclusive Ollama use, real inference and
+  UniProt/Europe PMC access. Use only the bundled, non-confidential ANXA2 question.
 
-## Environment and completed technical checks
+Running a script delegates its child operations; a generic Python permission is
+not sufficient approval for previously denied Docker/network operations. Review
+and authorize the actual project, endpoint, fixed container probes and dynamic
+owned-container IDs separately. The scripts never modify agent permissions.
+All real runs also require acceptance of targeted emergency container stop:
+Docker can force termination after the stop grace. This cannot prove Ollama stopped.
 
-- Initial native regression: **749 passed, 3 skipped** (the three image-specific
-  tests require the Compose tests service). Initial container regression:
-  **752 passed**, including CPU dependency imports and network/mount isolation.
-- Private evidence-inventory self-tests are separate from application regression
-  and do not run the real campaign.
-- Existing Linux x86-64 Docker Engine 29.9.3, Compose 5.7.1, cgroup v2.
-- Python 3.12.16 slim Bookworm base digest:
-  `sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64`.
-- Images constructed from the allowlisted context with PyTorch 2.15.0+cpu;
-  runtime image approximately 2.06 GB uncompressed (not download size).
-- Buildx is absent; Compose successfully used the classic builder. No system
-  package or host configuration was changed. A first build hit the command time
-  limit; the subsequent longer build succeeded.
-- Native regression uses the existing Conda environment. Pytest now searches only
-  `tests/`, avoiding collection collisions in archived private experimental output.
-- Runtime UID/GID 10001 verified; `pip check` succeeds in native and image builds
-  and in the running API container.
-- Resolved API/tests/preparation configurations reviewed. Tests run with
-  `network_mode: none`, no volumes, no host aliases or Ollama dependencies.
-- API starts successfully; health, capabilities and OpenAPI return HTTP 200 on
-  host loopback without inference. Compose reports healthy and publishes only
-  `127.0.0.1:8000`. Only the configured single-worker launcher is used.
-- Idle Compose stop records complete application shutdown logs and exit 143
-  (SIGTERM), not 137 (SIGKILL); restart returns health 200 with version 0.1.3.
-  This does not validate shutdown during real generation or native encoding.
-- Named volumes are created without personal host bind mounts. API recreation
-  with these mounts succeeds. This alone is not populated-cache persistence proof.
-- Synthetic preparation tests cover revision validation, refusal of nonempty
-  caches, manifest verification, modified weights/reference, added files and
-  escaping symlinks. No real E5 snapshot was downloaded or loaded.
+## Commands
 
-At an idle sample before mounting volumes, cgroup memory was 46,014,464 bytes,
-`memory.max` was `max`, and OOM counters were zero. Docker stats reported about
-43.43 MiB; host available memory was about 8 GiB with no swap. These are separate
-instantaneous measurements, not inference requirements or peak bounds. The
-application guards were not lowered. See the [measurement limits](CONTAINERS.md#resource-observations-and-limits).
+Help and dry runs perform no Docker, HTTP or model operation:
 
-## Outstanding validations and restrictions
+```bash
+scripts/docker-smoke-test.sh --help
+scripts/docker-validation.sh --dry-run
+```
 
-The container-side read-only Ollama metadata probe was permission-denied and was
-not bypassed. Host-gateway reachability and host listener/firewall suitability
-remain unverified. Any necessary host changes require operator intervention.
+After independent review and **separate real-operation authorization**, a first smoke:
 
-The following require completed follow-up/tooling reviews and separately approved real validation:
+```bash
+scripts/docker-smoke-test.sh --build
+```
 
-1. Prepare actual E5 in a fresh isolated volume, record the immutable revision and
-   verify all recorded hashes, supported recipe and non-root access.
-2. Verify four real REST modes and progressive NDJSON, admission 409, early and
-   generation disconnects, cooperative cleanup, stop/restart and Ollama errors.
-3. Demonstrate populated SQLite and real E5 cold/warm reuse after recreation,
-   without touching personal caches; verify hashes again.
-4. Verify real CLI export 1.3 and resource chronology including host Ollama.
+First full execution, with a separately approved **one-time E5 acquisition**:
 
-The host Docker installation already existed: this is not a fresh Docker Engine
-installation test. Fresh Miniconda installation is also not established.
-Historical full-text failure/fallback and early-disconnect collision-window
-reservations remain open; automated simulations do not resolve them. Real-model
-results from the previous native API campaign are not container validation.
+```bash
+scripts/docker-validation.sh --build --prepare-e5 \
+  --e5-revision 614241f622f53c4eeff9890bdc4f31cfecc418b3 \
+  --allow-inference --allow-sources --exclusive-ollama --unload-ollama
+```
 
-Private evidence inventory and a manual campaign protocol are prepared outside
-the repository. They do not automatically execute acquisition, inference or
-system operations; their own independent review remains pending. Publication,
-tags, release and management-document updates remain human responsibilities.
+Recording this reference SHA is not authorization to download it. Preparation
+uses the existing exact-file recipe and refuses nonempty/partial caches.
+No migration of historical experimental volumes is performed.
+Before any acquisition, the resolved preparation command must contain exactly the
+authorized revision; its environment, dedicated model mount and network/dependency
+isolation are checked. Smoke may retain an empty revision and never starts preparation.
+
+Subsequent full executions reuse the dedicated E5 volume, with offline hash
+verification, and do not require another acquisition:
+
+```bash
+scripts/docker-validation.sh --build \
+  --allow-inference --allow-sources --exclusive-ollama --unload-ollama
+```
+
+`--build` permits construction **only when needed**, using Docker's normal cache;
+it can download dependencies. Without it, missing/outdated images return exit 3,
+never an implicit pull/build. Runtime and test images are built separately as
+needed. Use `--ollama-url` on first initialization for a reviewed relay; the
+workspace remembers the endpoint and E5 revision. `--model` must belong to the
+existing server allowlist; it does not change server configuration.
+
+`--unload-ollama` is optional but useful on memory-constrained hosts. Without it,
+normal Ollama residency can keep available memory below the next admission gate;
+the bounded wait then ends with an incomplete result, not a lowered threshold.
+`--inhibit-sleep` optionally wraps the invocation in a temporary `systemd-inhibit`
+sleep inhibitor; if explicitly requested but unavailable, the run refuses.
+
+## Fixed profiles
+
+### Smoke
+
+Checks local prerequisites, daemon identity, resolved safe configuration, image
+identity, non-root runtime, loopback publication, mounts/protections, Docker/HTTP
+health, capabilities and OpenAPI. Container-side `/api/tags` verifies the exact
+model name and immutable digest. `/api/ps` is residence metadata only.
+
+A malformed query must produce structured HTTP 422 with no experiment/admission
+or SQLite change. Health/capability/schema probes never generate, retrieve biology,
+prepare E5 or unload a model. Only the API is started.
+
+### Full: exactly five sequential generations
+
+1. Verify/build dedicated images and run the complete container regression offline
+   using the existing network-isolated test target.
+2. Run the common smoke checks and verify E5 (or prepare it when explicitly allowed).
+3. Execute hybrid REST first, then direct, document and graph REST.
+4. Inventory nonempty SQLite rows, payload digests, database format, volume identities
+   and verified E5 manifest; stop cooperatively and recreate the API without volumes
+   being deleted; compare the inventories before any new query.
+5. Execute hybrid **NDJSON after recreation**. This fifth generation verifies both
+   stream reconstruction and actual warm source/vector reuse, including avoided
+   HTTP/encodings/model loads and no encoder loading.
+6. Confirm cleanup and report preserved resources.
+
+The standard question, abstracts-only policy and retrieval limits are fixed;
+`--max-tokens` defaults to 1024 (valid range 1–4096). Warning codes remain in the
+captured results. A valid `no_evidence` result is not representative inference proof.
+No scientific correctness or comparative performance claim is made.
+
+An initial empty SQLite cache plus observed writes supports a cold claim. Later
+executions preserve the populated cache and explicitly report a warm-only scope.
+No cache clearing is used to manufacture a new cold run. E5 availability and
+SQLite coldness are separate conditions. Expired source entries or changed source
+content can prevent the strict warm/provenance comparison from passing.
+
+Public Pydantic checks run in the verified API container using a **constant**
+`python -c` program and JSON on stdin. The code imports installed public schemas,
+including `TypeAdapter(StreamEvent)`, and rejects projection/coercion changes.
+The host requires no Pydantic, and validation modules are copied only into the
+test image, not the runtime. Independent checks also verify requests, UUIDs,
+timestamps, citations, stream sequences, exact fragment reconstruction, normal
+completion logs and cache/persistence evidence. A valid stream received in one
+batch is distinguished from observed progressive delivery.
+
+## Permanent workspace and resource ownership
+
+Default: `experiments/docker-validation/`; `--workspace` may select another
+directory under this repository's `experiments/`. Symlinks and path traversal
+are refused. There is one exclusive workspace lock, a durable `workspace.json`
+receipt and a new `runs/ID/` directory for every new execution.
+
+The workspace has a unique owner token, Compose project, named SQLite/E5 volumes
+and exactly two active validation image tags. Nominal image tags are not modified.
+Inputs and immutable image IDs are checked before reuse. Rebuilding advances only
+owned validation tags; old untagged layers can remain in Docker. No prune runs.
+
+First registration refuses existing names/tags. Later runs verify the daemon,
+owner/project labels and recorded container/volume/network identities before
+mutation. Unknown, replaced or unexpectedly missing resources are never adopted.
+A network identity is retired only after successful owned `down` and confirmed
+absence; volume identities are never retired/replaced implicitly.
+
+Normal cleanup stops the verified API, confirms cooperative shutdown, and removes
+the owned containers/network. **Both volumes and validation images remain.** No
+`down -v`, arbitrary host bind, Docker socket mount, privileged container, host
+network, model pull, volume deletion or system repair is used. The output free-space
+check requires at least 64 MiB; it is not proof of Docker's storage headroom.
+
+## Checkpoints and resume
+
+```bash
+scripts/docker-validation.sh --resume experiments/docker-validation/runs/ID \
+  --allow-inference --allow-sources --exclusive-ollama --unload-ollama
+```
+
+Only the **latest safely stopped incomplete campaign** is eligible for operational
+resume. A completed campaign, a campaign superseded by a newer execution, or an
+older workspace without a latest-campaign receipt is refused without modifying
+that campaign's report or proofs. Start a new execution for a new validation.
+
+Repeat the original model, token budget and unload policy. No ordinary prompts
+occur: the fixed sequence resumes at the first missing verified checkpoint, without
+replaying successful generations. Images, relevant public input hashes, configuration,
+parameters, model **digest** (not just name), resident digest when present, E5 identity
+and checkpoint hashes must agree. Actual Docker tags/immutable image IDs are
+inspected again; agreement between stored metadata alone is insufficient.
+Before reusing storage-dependent checkpoints, the current volume identities,
+SQLite format/integrity and exact row inventory, and verified E5 manifest must
+match the last persistent-state checkpoint. Unexpected state changes are refused,
+not repaired or masked by replay. Completed step artifacts remain immutable.
+
+A memory refusal before admission can be resumed normally after recovery.
+Image setup without a completed checkpoint requires a new execution; resume does
+not rebuild images. Missing E5 can be prepared in a new explicitly authorized
+execution, not by retrying an interrupted acquisition.
+
+Before costly operations and lifecycle mutations, a durable in-progress marker
+is written. An uncertain inference, interruption, failed lifecycle operation,
+forced/unconfirmed stop or evidence failure blocks the workspace. Closing HTTP,
+`busy=false`, waiting or `/api/ps` alone does not clear it. There is intentionally
+**no `--force` or automatic barrier-reset option**. An operator must independently
+inspect containers, Python cleanup and Ollama activity and arrange a separately
+reviewed recovery before this workspace can continue. Do not delete the receipt
+or clear its barrier blindly. If a safe lifecycle checkpoint cannot be reconciled,
+the runner refuses rather than improvising a recreation.
+
+## Resource supervision and unloading
+
+Admission thresholds remain fixed: direct/graph/build/tests **5 GiB**, document/E5
+preparation **5.5 GiB**, hybrid **6 GiB**, using host `MemAvailable`. The default
+recovery wait is 180 seconds per operation (`--memory-wait-seconds` 0–600). The
+margin is checked again immediately before expensive launch, including the initial
+API start after container creation/inspection. No adaptive admission
+or threshold-lowering option exists.
+
+Host memory supervision is active from initial startup through final cleanup and
+evidence-writer draining. It is sampled every second independently of Docker observations and
+evidence writing. Two consecutive samples below **0.75 GiB**, two missing samples
+while active, or stalled/failed evidence recording latch safety. Protection uses a
+separate bounded channel for verified container IDs, independent of volume/network
+anomalies, disk logging and HTTP closure. It distinguishes attempted stops, known
+states, forced attempts, observed forced stops and unknown states. A timeout of
+the emergency `docker stop` client does not skip reinspection: within the original
+45-second global budget the target identity is rechecked, and only a still-owned,
+still-running container can receive the planned forced stop. Unknown possession
+forbids intervention. A cleanup/drain safety latch cannot result in PASS.
+A build may continue in the Docker daemon
+after its client exits: operator takeover is required, not a false cleanup claim.
+
+Auxiliary observations collect available Python RSS, cgroup current/max/events,
+targeted Docker stats and Ollama residence approximately every five seconds.
+Missing values and their causes are retained. Host, process, cgroup and Docker
+numbers have different scopes and instants; do not add them or treat samples as
+exhaustive peaks. Ollama runs outside the API cgroup; container memory can be
+unlimited. Guards do not establish universal memory safety under cgroup constraints.
+
+Opt-in unloading requires explicit operator exclusivity, an exact matching model
+identity, a validated complete response, UUID-correlated normal generation/pipeline/
+worker completion and an idle worker. It sends a fixed prompt-free unload
+request (`model`, `keep_alive: 0`, `stream: false`) to that endpoint only, then
+observes residence. It never unloads before this execution's first completed query,
+on error/interruption, or to free a third-party model. Residency is not a task
+termination proof; exclusivity cannot be enforced against unrelated clients.
+
+## Deadlines, results and exit status
+
+Defaults: readiness 90 s, health request at most 3 s, regression 300 s, generation
+total 900 s, build/preparation 1800 s, cooperative idle drain 360 s and Docker stop
+grace 360 s. Commands and response size are bounded. O10 retries only health GET
+transport failures under one monotonic deadline, with fresh connections. JSON,
+identity failures, inference POSTs and streams are never retried. O11 uses
+`SO_REUSEADDR`, bind and listen; only a recently confirmed owned cooperative stop
+permits up to 10 seconds of port retries, without extending the deadline or using
+`SO_REUSEPORT`. These limits cannot guarantee kernel/daemon or Ollama termination.
+
+Each run contains `report.json`, `summary.md`, SHA-256 inventory, immutable step
+evidence, bounded command outputs, raw NDJSON/receive timestamps, SQLite/E5 metadata
+and resource JSONL traces. No database or model weights are copied into reports.
+The directory can be archived after the runner has finished; hashes are integrity
+checks, not signatures. Reports, logs and volumes are private, ignored artifacts,
+never inputs to the public repository or substitutes for human review.
+
+| Exit | Meaning |
+|---:|---|
+| 0 | All required profile checkpoints pass and cleanup is confirmed |
+| 1 | Assertion, identity/integrity or internal failure |
+| 2 | Invalid command-line arguments |
+| 3 | Missing prerequisite, unavailable resource, incomplete coverage or required intervention |
+| 130 | Interruption or safety latch (an existing failure may retain exit 1/3 and a safety barrier) |
+
+Nominal estimates, not measured promises: smoke **1–3 minutes** with build cache;
+full **10–20 minutes** with images/E5 ready; a first E5 acquisition may add
+**5–10 minutes**. Builds and repeated bounded memory waits can take substantially
+longer. Actual T05 real-run durations remain to be measured after review.
+
+## Synthetic verification
+
+Run the public suite with the normal development environment:
+
+```bash
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m pytest -q
+bash -n scripts/docker-smoke-test.sh
+bash -n scripts/docker-validation.sh
+```
+
+Orchestration tests use fake Docker/HTTP/memory and reject real subprocess/socket
+boundaries. Shell delegation tests execute only a fake Python interpreter; schema
+tests execute the exact fixed probe in-process against synthetic API responses.
+No Docker, model acquisition, inference or biological source is used by these tests.
+Real trials and final commit must wait for independent review and operator approval.
+
+Implementation verification on December 4, 2026: **887 native offline tests passed,
+four image-only tests skipped**, including 114 added checks relative to `8a2cea8`.
+Both shell launchers pass Bash syntax checking; `pip check` reports no broken
+requirements. The updated Docker images and real procedures have not been run.
+
+Independent-review follow-up: **918 native offline tests passed, four image-only
+tests skipped**, with 31 additional counterchecks. These cover latest-incomplete-only
+resume, effective image IDs and persistent-state changes, emergency stop timeouts
+and uncertain ownership, startup/cleanup memory protection, and exact preparation
+revision/environment checks. Bash syntax and Git whitespace checks pass. No real
+Docker operation, model acquisition, inference or biological access was performed.
+
+## HTTP reader follow-up
+
+The first authorized operational smoke built the runtime image and reached a
+healthy container, but returned INCOMPLETE (exit 3). The host HTTP reader touched
+a descriptor already closed by `HTTPResponse.read1()` after a complete response.
+Cooperative cleanup was confirmed, image/volumes were preserved, and no memory
+emergency was reported. This historical result is not retroactively promoted to PASS.
+
+The reader now checks the response lifecycle before touching the socket, closes
+the response explicitly, and verifies complete Content-Length and chunked framing.
+EOF before a declared body or chunked terminator is an incomplete response, even
+when the received prefix is valid JSON. A normal empty HTTP body is represented
+by null and cannot satisfy the health/result object contracts. For EOF-delimited
+bodies without a declared length, EOF is the HTTP delimiter; JSON/NDJSON and public
+contract checks still apply separately.
+
+A request-local deadline watchdog interrupts blocking header/body/trailer reads;
+its timer is cancelled and joined before releasing the response/connection.
+Interrupted or truncated captures retain received bytes (hex for incomplete UTF-8),
+parsed NDJSON records and an HTTP-framing completion flag. This flag is not an
+inference-termination proof. Only health GET transport failures are retried, with
+bounded error messages and errno when available. No inference replay was added.
+
+Follow-up verification: **952 native offline tests passed, four image-only tests
+skipped**. Thirty new transport cases use genuine stdlib HTTP classes with local
+`socket.socketpair` transports, not mocked responses or external services. They
+cover complete/empty/truncated replies, Connection: close, chunked framing and
+trailers, incremental NDJSON/UTF-8, cancellation, deadlines and partial captures.
+Four additional checks cover health diagnostics and invalid health bodies.
+Bash syntax and Git whitespace checks pass. No Docker operation, acquisition,
+inference or biological access was performed during this correction, and the
+operational smoke has not been rerun. Changed code fingerprints require a new
+separately authorized campaign rather than resuming the old-code campaign.

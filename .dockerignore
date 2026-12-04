@@ -12,3 +12,6 @@
 !src/**/*.py
 !tests/
 !tests/**/*.py
+!scripts/
+!scripts/*.py
+!scripts/*.sh
