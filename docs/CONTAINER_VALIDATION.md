@@ -10,11 +10,87 @@ not silently completed tests. Historical checks reported 773 native tests passin
 (four image-only skips) and 777 isolated image tests passing. Fresh E5 preparation
 and populated SQLite/E5 persistence were demonstrated in that campaign.
 
-The reusable procedures below are a **separate implementation**. Synthetic tests
-do not establish their real Docker behavior. Independent review and separately
-authorized real smoke/full trials are required before qualification. No release
+The reusable procedures below are a **separate implementation**. T05 tooling
+reference **`bfbca55` is qualified**: the real smoke test passed, **14/14 operational
+stages** completed without manual intervention (exit 0), **956 containerized tests
+passed**, and the evidence was independently reviewed. Historical reservations
+are retained. This does not retroactively change the historical failed smoke
+described below. The separate **T06 qualification is in progress**: its latest
+presentation-only revision still requires final
+operational validation; its synthetic tests do not establish real Docker behavior. No release
 or publication is implied. These procedures do not repeat the historical campaign's
 disconnects, active shutdowns, fine concurrency windows, CLI exports or error matrix.
+
+## Live output and final summary
+
+Both launchers print English individual controls as they complete, for example
+`[PASS] API health` and `[RUN ] E5 model preparation`. During long operations,
+approximately every 30 seconds a heartbeat reports the current operation, elapsed
+time and **cached** host memory availability. NDJSON record/byte counts and the
+last received progress event are shown only when already available. Builds and
+acquisition do not gain an invented percentage or ETA. No additional Docker,
+HTTP or model probe is performed for display.
+
+A bounded, nonblocking queue isolates the console writer from validation
+and memory supervision. A slow, blocked or broken terminal can lose queued
+messages; it cannot delay memory protection. The final table is prioritized over
+an older queued message, but terminal delivery is best effort. `summary.md` and
+`report.json` remain the durable record. For real stdout, the daemon writes
+directly to the OS descriptor without holding a Python buffered-writer lock;
+a blocked pipe therefore cannot trigger a buffered-lock abort at interpreter
+shutdown. No pipe/terminal flags are changed. The existing exec-based `systemd-inhibit`
+delegation is preserved; acquisition is announced only in the child launched by
+the inhibitor, not when merely requesting it. The hidden `--inhibitor-child`
+marker is internal, not an operator option or independent lock verification.
+
+The final terminal table and `summary.md` share the same renderer. They include
+profile, discovered software version, individual results, global status/exit,
+stage durations, sampled memory/RSS, model identity, configured versus verified
+E5 revision, cache/persistence, optional unload outcomes, cleanup and evidence
+inventory status. `controls`, `step_results` and `presentation` are additive
+report metadata; the existing `steps` map remains PASS checkpoints only.
+
+- **PASS**: the existing control completed successfully.
+- **FAIL**: the control raised a validation/operation error.
+- **INCOMPLETE**: a prerequisite, safety or interruption condition prevented completion.
+- **NOT_RUN**: not executed, not requested, or unnecessary (for example acquisition
+  when the E5 snapshot already exists); the detail explains which.
+- **NOT_OBSERVED**: evidence is absent or inconclusive, not a successful check.
+- **Unavailable**: a metric or identity was not collected, never an implicit zero.
+  `OBSERVED` and `AVAILABLE` identify metadata, not passed validation assertions.
+
+The global report retains its existing `INTERRUPTED` status/exit 130 for operator
+or safety interruption; the affected presentation controls are INCOMPLETE.
+Both reports explicitly show `operator_intervention_required`. An interruption
+between stages does not downgrade a durable PASS checkpoint. A secondary
+finalization error is reported separately and preserves INTERRUPTED/130.
+Current-invocation total time runs through report preparation, excluding terminal
+drain and inventory publication. Reused durations are historical and explicitly
+labelled, not added to that total. Samples retained across resume cover the run's
+invocations. Host minimum, cgroup/Docker sampled maxima and largest individual
+Python-process RSS are different scopes, not additive or exhaustive peaks. Host
+Ollama memory is outside the API cgroup.
+
+SHA-256 inventory **generation** covers the final `report.json`, `summary.md` and
+evidence files. It is not effective inventory **verification**: that remains
+NOT_OBSERVED because neither procedure adds a verification pass. Existing receipt
+checks on reuse are preserved and do not verify the whole final inventory. If
+finalization fails, the global result cannot remain PASS, and any prior inventory
+is stale. Reports do not establish authenticity or scientific accuracy.
+
+Presentation-revision verification: **972 native offline tests passed, four
+image-only tests skipped**, including 20 new synthetic cases for reporting,
+progress, missing metrics, failure states, resume, inhibitor delegation and
+blocked/broken output isolation. Both Bash syntax checks and Git whitespace
+checks passed. No real Docker operation, download or inference was performed for
+this revision; final operational validation remains pending.
+
+Independent-review follow-up: **979 native offline tests passed, four image-only
+tests skipped**. Seven additional cases cover real subprocess shutdown with
+unconsumed stdout (exit 0/3/130 and durable reports), checkpoint-boundary
+interruptions, and secondary finalization errors after interruption. Bash syntax
+and Git whitespace checks pass. These are local/synthetic validations, without
+Docker or network, not the pending final T06 operational smoke.
 
 ## Prerequisites and authority
 

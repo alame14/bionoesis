@@ -8,8 +8,11 @@ The project aims to investigate how different retrieval strategies influence ans
 
 Version v0.1.3 adds local Docker Compose deployment alongside native development.
 The application reference `8a2cea8` completed real container qualification with
-two minor observation reservations. Reusable smoke/full validation scripts are
-implemented separately; their independent review and real trials remain pending.
+two minor observation reservations. The T05 tooling reference `bfbca55` is qualified:
+real smoke passed, 14/14 operational stages passed (exit 0, no manual intervention),
+956 containerized tests passed, and evidence was independently reviewed.
+T06 presentation qualification remains in progress; final operational validation
+is still pending.
 Earlier validation reservations are retained. Publication remains a human decision.
 See the [release notes](docs/RELEASE_NOTES.md) for the validation scope and limits.
 

@@ -16,6 +16,7 @@ import time
 from uuid import uuid4
 
 import docker_validation_checks as checks
+import docker_validation_output as output
 from docker_validation_runtime import (Docker, Evidence, Incomplete, Memory, NotLaunched, SafetyStop, Workspace,
                                        digest, fingerprints, now, safe_path, write_json)
 
@@ -200,12 +201,63 @@ class Validation:
                 self.report.pop(key, None)
         self.ops = docker_factory(workspace, self.evidence, args.ollama_url, args.e5_revision)
         self.memory = memory_factory(self.evidence, self.protect)
+        self.console = output.Console(self.display_snapshot)
+        self.memory.on_wait = lambda message: self.console.emit("RUN", "Memory admission", message)
         self.ops.abort = self.memory.check
         self.phase = None
         self.completed_work = False
         self.configuration_checked = False
         self.observer_end = threading.Event()
         self.observer = None
+        self.current_step = "preflight"
+        self.report["controls"] = {**output.control_catalog(self.selection), **{
+            key: {**value, "reused": True} for key, value in self.report.get("controls", {}).items()
+            if value.get("step") in self.report["steps"] and value.get("status") in ("PASS", "NOT_RUN", "NOT_OBSERVED")}}
+        self.historical_controls = {key: dict(value) for key, value in self.report["controls"].items() if value.get("reused")}
+        for value in self.report["controls"].values():
+            if value.get("reused"):
+                value.update(status="NOT_OBSERVED", detail="Historical result; resume verification not completed", reused=False)
+        self.report["step_results"] = {step: {"status": "NOT_RUN", "seconds": None} for step in self.selection}
+        self.report["sleep_inhibitor"] = {"status": "PASS" if getattr(args, "inhibitor_child", False) else "NOT_RUN",
+                                          "confirmation": "systemd-inhibit launched this child" if getattr(args, "inhibitor_child", False) else "Not requested"}
+
+    def display_snapshot(self):
+        """Use cached observations only; never probe from the console thread."""
+        sample = getattr(self.memory, "latest_sample", None) or {}
+        partial = getattr(self.http, "partial", None) or {}
+        records = partial.get("records", []) if str(self.phase).endswith("request") else []
+        progress = ""
+        if records:
+            progress = f"NDJSON records received: {len(records)}; body bytes: {partial.get('received_bytes', 'unavailable')}"
+            for row in reversed(records):
+                event = row.get("event", {})
+                if isinstance(event, dict) and event.get("type") == "progress":
+                    data = event.get("data", {})
+                    progress += f"; received stage: {data.get('stage', 'unknown')} {data.get('state', '')}"
+                    break
+        return {"available": sample.get("available"), "progress": progress}
+
+    def record_control(self, key, label, status, seconds=None, detail=""):
+        ident = self.current_step + "/" + key
+        self.report["controls"][ident] = {"step": self.current_step, "label": label, "status": status,
+                                          "seconds": seconds, "detail": detail}
+        self.console.emit(status, label, detail)
+
+    @contextmanager
+    def control(self, key, label):
+        started = time.monotonic()
+        previous = self.console.begin(label)
+        self.console.emit("RUN", label)
+        try:
+            yield
+        except BaseException as error:
+            status = "INCOMPLETE" if isinstance(error, (Incomplete, KeyboardInterrupt)) else "FAIL"
+            self.record_control(key, label, status, time.monotonic() - started, str(error)[:500])
+            raise
+        else:
+            self.record_control(key, label, "PASS", time.monotonic() - started)
+        finally:
+            self.console.restore(previous)
 
     def parameters(self):
         return {key: getattr(self.args, key) for key in ("ollama_url", "model", "e5_revision", "unload_ollama",
@@ -372,17 +424,19 @@ class Validation:
         return self.ops.probe(checks.OLLAMA_PROBE, {"action": action, "model": self.report.get("model_name")}, timeout=15)
 
     def check_model(self):
-        models = self.ollama()["models"]
-        if not any(item.get("name") == self.report["model_name"] for item in models):
-            raise Incomplete("Exact requested Ollama model is not installed; no acquisition attempted")
-        identity = checks.model_identity(models, self.report["model_name"])
-        known = self.report.get("ollama_identity")
-        checks.require(known is None or known == identity, "Ollama digest changed; resume refused")
-        resident = [item for item in self.ollama("residence").get("models", [])
-                    if item.get("name") == self.report["model_name"]]
-        if resident:
-            checks.require(checks.model_identity(resident, self.report["model_name"]) == identity,
-                           "Resident Ollama digest differs from installed/recorded identity")
+        with self.control("ollama", "Ollama connectivity"):
+            models = self.ollama()["models"]
+        with self.control("model", "Model identity: " + self.report["model_name"]):
+            if not any(item.get("name") == self.report["model_name"] for item in models):
+                raise Incomplete("Exact requested Ollama model is not installed; no acquisition attempted")
+            identity = checks.model_identity(models, self.report["model_name"])
+            known = self.report.get("ollama_identity")
+            checks.require(known is None or known == identity, "Ollama digest changed; resume refused")
+            resident = [item for item in self.ollama("residence").get("models", [])
+                        if item.get("name") == self.report["model_name"]]
+            if resident:
+                checks.require(checks.model_identity(resident, self.report["model_name"]) == identity,
+                               "Resident Ollama digest differs from installed/recorded identity")
         return identity
 
     def checkpoint(self, step, value):
@@ -439,15 +493,16 @@ class Validation:
     def unload(self, ident):
         if not self.args.unload_ollama:
             return None
-        checks.require(self.args.exclusive_ollama and not self.memory.tripped.is_set(), "Ollama unload not authorized")
-        self.idle()
-        checks.normal_completion(self.ops.logs(), ident)
-        self.check_model()
-        response = self.ollama("unload")
-        checks.require(response.get("done") is True, "Ollama unload not acknowledged")
-        residence = self.ollama("residence")
-        checks.require(not any(item.get("name") == self.report["model_name"] for item in residence.get("models", [])),
-                       "Model still resident after unload")
+        with self.control("unload", "Ollama model unload"):
+            checks.require(self.args.exclusive_ollama and not self.memory.tripped.is_set(), "Ollama unload not authorized")
+            self.idle()
+            checks.normal_completion(self.ops.logs(), ident)
+            self.check_model()
+            response = self.ollama("unload")
+            checks.require(response.get("done") is True, "Ollama unload not acknowledged")
+            residence = self.ollama("residence")
+            checks.require(not any(item.get("name") == self.report["model_name"] for item in residence.get("models", [])),
+                           "Model still resident after unload")
         return {"response": response, "residence": residence, "scope": "operator-exclusive exact model only"}
 
     def query(self, mode, streaming=False):
@@ -460,85 +515,101 @@ class Validation:
         with self.work(mode, mode + (" NDJSON" if streaming else " REST")):
             # Probe/idle work above cannot consume the final launch-time safety margin.
             self.phase = self.memory.phase = mode + (":stream-request" if streaming else ":request")
-            try:
-                response = self.http.request("POST", "/api/v1/query/stream" if streaming else "/api/v1/query",
-                                             request, timeout=900, streaming=streaming, check=self.memory.check,
-                                             before_send=lambda: self.launch_gate(mode))
-            except NotLaunched:
-                raise
-            except BaseException:
-                self.memory.trip("Inference connection interrupted; no replay or unload")
-                partial = getattr(self.http, "partial", None)
-                if partial:
-                    self.evidence.write("partial-http-" + datetime_id() + ".json", partial)
-                raise
-            finally:
-                self.phase = self.memory.phase = mode + ":cleanup"
-            checks.require(response["status"] == 200, "Representative query did not return HTTP 200")
-            checks.require(response["content_type"] == ("application/x-ndjson" if streaming else "application/json"),
-                           "Unexpected query media type")
-            checks.require(streaming or isinstance(response["body"], dict), "Missing JSON result object")
-            if not streaming and response["body"].get("result", {}).get("status") == "no_evidence":
-                raise Incomplete("Valid no-evidence outcome does not establish representative inference")
+            label = output.STEP_LABELS["hybrid-stream" if streaming else mode] + " and public contract"
+            with self.control("response", label):
+                try:
+                    response = self.http.request("POST", "/api/v1/query/stream" if streaming else "/api/v1/query",
+                                                 request, timeout=900, streaming=streaming, check=self.memory.check,
+                                                 before_send=lambda: self.launch_gate(mode))
+                except NotLaunched:
+                    raise
+                except BaseException:
+                    self.memory.trip("Inference connection interrupted; no replay or unload")
+                    partial = getattr(self.http, "partial", None)
+                    if partial:
+                        self.evidence.write("partial-http-" + datetime_id() + ".json", partial)
+                    raise
+                finally:
+                    self.phase = self.memory.phase = mode + ":cleanup"
+                checks.require(response["status"] == 200, "Representative query did not return HTTP 200")
+                checks.require(response["content_type"] == ("application/x-ndjson" if streaming else "application/json"),
+                               "Unexpected query media type")
+                checks.require(streaming or isinstance(response["body"], dict), "Missing JSON result object")
+                if not streaming and response["body"].get("result", {}).get("status") == "no_evidence":
+                    raise Incomplete("Valid no-evidence outcome does not establish representative inference")
+                if streaming:
+                    self.schema("event", [row["event"] for row in response["records"]])
+                    body = checks.stream(response["records"], request)
+                else:
+                    self.schema("result", [response["body"]])
+                    body = checks.result(response["body"], request)
+                if mode in ("document", "hybrid"):
+                    checks.require(body["models"]["embeddings"]["revision"] == self.args.e5_revision, "Result E5 revision mismatch")
+                ids = [self.previous(name)["result"]["experiment_id"] for name in ("hybrid", "direct", "document", "graph")
+                       if name in self.report["steps"]]
+                checks.require(body["experiment_id"] not in ids, "Reused experiment UUID")
+            with self.control("completion", "Normal generation and worker completion"):
+                self.idle(360)
+                logs = self.ops.logs()
+                checks.normal_completion(logs, body["experiment_id"])
             if streaming:
-                self.schema("event", [row["event"] for row in response["records"]])
-                body = checks.stream(response["records"], request)
-            else:
-                self.schema("result", [response["body"]])
-                body = checks.result(response["body"], request)
-            if mode in ("document", "hybrid"):
-                checks.require(body["models"]["embeddings"]["revision"] == self.args.e5_revision, "Result E5 revision mismatch")
-            ids = [self.previous(name)["result"]["experiment_id"] for name in ("hybrid", "direct", "document", "graph")
-                   if name in self.report["steps"]]
-            checks.require(body["experiment_id"] not in ids, "Reused experiment UUID")
-            self.idle(360)
-            logs = self.ops.logs()
-            checks.normal_completion(logs, body["experiment_id"])
-            if streaming:
-                checks.cache_reuse(self.previous("hybrid")["result"], body)
+                with self.control("reuse", "Warm source/vector reuse"):
+                    checks.cache_reuse(self.previous("hybrid")["result"], body)
             cold = baseline is not None and not baseline["rows"]
-            if cold:
-                counters = body["metrics"]["cache"]["counters"]
-                checks.require(any(v.get("write_written", 0) > 0 for v in counters.values()), "Empty cache was not populated")
+            if baseline is not None:
+                with self.control("cache", "Initial SQLite cache state"):
+                    if cold:
+                        counters = body["metrics"]["cache"]["counters"]
+                        checks.require(any(v.get("write_written", 0) > 0 for v in counters.values()), "Empty cache was not populated")
+                self.report["controls"][self.current_step + "/cache"]["detail"] = (
+                    "Initially empty; cold writes observed" if cold else "Already populated; no new cold claim")
             unloading = self.unload(body["experiment_id"])
             progressive = None
             if streaming:
                 terminal_time = response["records"][-1]["received_monotonic"]
                 progressive = any(row["event"]["type"] == "chunk" and row["received_monotonic"] < terminal_time
                                   for row in response["records"])
+                self.record_control("progressive", "Progressive delivery", "PASS" if progressive else "NOT_OBSERVED",
+                                    detail="Observed before terminal event" if progressive else "No distinct receive window; no replay")
             return {"request": request, "response": response, "result": body, "logs": logs,
                     "progressive_delivery_observed": progressive,
                     "cache_initially_empty": cold if baseline is not None else None, "unload": unloading}
 
     def step(self, step):
         if step == "images":
-            if self.args.build:
-                with self.work("direct", "image construction"):
-                    self.ops.images(self.inputs, True, self.args.profile == "full", lambda: self.launch_gate("direct"))
-            else:
-                self.ops.images(self.inputs, False, self.args.profile == "full", lambda: None)
+            with self.control("check", output.STEP_LABELS[step]):
+                if self.args.build:
+                    with self.work("direct", "image construction"):
+                        self.ops.images(self.inputs, True, self.args.profile == "full", lambda: self.launch_gate("direct"))
+                else:
+                    self.ops.images(self.inputs, False, self.args.profile == "full", lambda: None)
             self.report["images"] = dict(self.workspace.data["images"])
             return self.report["images"]
         if step == "regression":
-            with self.work("direct", "offline container regression"):
+            with self.control("check", output.STEP_LABELS[step]), self.work("direct", "offline container regression"):
                 self.ops.start_job("tests")
             return {"offline": True, "network_mode": "none"}
         if step == "smoke":
-            self.ensure_api()
-            health = self.idle(healthy=True)
-            capabilities, openapi = self.get("/api/v1/capabilities"), self.get("/openapi.json")
-            checks.require(capabilities["status"] == openapi["status"] == 200, "Discovery HTTP failure")
-            self.schema("capabilities", [capabilities["body"]])
-            checks.discovery(health, capabilities["body"], openapi["body"])
+            with self.control("startup", "Container startup"):
+                self.ensure_api()
+            with self.control("health", "API health"):
+                health = self.idle(healthy=True)
+            with self.control("discovery", "Capabilities and OpenAPI contracts"):
+                capabilities, openapi = self.get("/api/v1/capabilities"), self.get("/openapi.json")
+                checks.require(capabilities["status"] == openapi["status"] == 200, "Discovery HTTP failure")
+                self.schema("capabilities", [capabilities["body"]])
+                checks.discovery(health, capabilities["body"], openapi["body"])
+                self.report["software_version"] = capabilities["body"]["software_version"]
             model = self.args.model or capabilities["body"]["default_model"]
             checks.require(model in capabilities["body"]["allowed_models"], "Requested model is not administratively allowed")
             self.report["model_name"] = model
             identity = self.check_model()
             self.report["ollama_identity"] = identity
-            self.ops.run(self.ops.prefix + ["exec", "-T", "api", "python", "-m", "pip", "check"])
+            with self.control("dependencies", "Runtime dependency consistency"):
+                self.ops.run(self.ops.prefix + ["exec", "-T", "api", "python", "-m", "pip", "check"])
             before_logs = self.ops.logs()
             before_cache = self.ops.probe(checks.STORAGE_PROBE)
-            with self.work("direct", "invalid request (must not be admitted)"):
+            with self.control("invalid", "Invalid request rejected without admission"), self.work("direct", "invalid request (must not be admitted)"):
                 rejected = self.http.request("POST", "/api/v1/query", {"question": "", "protein": "ANXA2"},
                                              check=self.memory.check, before_send=lambda: self.launch_gate("direct"))
                 checks.require(rejected["status"] == 422 and rejected["content_type"] == "application/json", "Invalid input was not rejected")
@@ -554,35 +625,43 @@ class Validation:
                     "ollama_identity": identity, "invalid_request": rejected}
         if step == "e5":
             self.ensure_api()
-            state = self.ops.probe(checks.E5_PROBE, timeout=120)
+            with self.control("inspection", "Local E5 snapshot inspection"):
+                state = self.ops.probe(checks.E5_PROBE, timeout=120)
             if state["empty"]:
-                if not self.args.prepare_e5:
-                    raise Incomplete("E5 not prepared; explicitly authorize --prepare-e5 once")
-                with self.work("document", "one-time E5 acquisition"):
-                    self.ops.start_job("prepare-e5")
-            return self.e5()
+                with self.control("prepare", "E5 model preparation"):
+                    if not self.args.prepare_e5:
+                        raise Incomplete("E5 not prepared; explicitly authorize --prepare-e5 once")
+                    with self.work("document", "one-time E5 acquisition"):
+                        self.ops.start_job("prepare-e5")
+            else:
+                self.record_control("prepare", "E5 model preparation", "NOT_RUN", detail="Existing snapshot reused; no acquisition")
+            with self.control("integrity", "E5 revision and integrity"):
+                return self.e5()
         if step in ("hybrid", "direct", "document", "graph"):
             return self.query(step)
         if step == "before-recreation":
-            return self.storage()
+            with self.control("check", output.STEP_LABELS[step]):
+                return self.storage()
         if step == "stop":
             self.idle()
-            with self.mutation("API stop"):
+            with self.control("check", output.STEP_LABELS[step]), self.mutation("API stop"):
                 value = self.ops.stop()
             self.http.abort()
             self.http = None
             return value
         if step == "down":
-            with self.mutation("Compose down"):
+            with self.control("check", output.STEP_LABELS[step]), self.mutation("Compose down"):
                 self.ops.down()
             return {"containers_absent": True, "network_absent": True, "volumes_preserved": True}
         if step == "recreate":
-            self.ensure_api()
-            self.check_model()
+            with self.control("check", output.STEP_LABELS[step]):
+                self.ensure_api()
+                self.check_model()
             return {"container": self.ops.api()["Id"]}
         if step == "persistence":
-            after = self.storage()
-            checks.persistence(self.previous("before-recreation"), after)
+            with self.control("check", output.STEP_LABELS[step]):
+                after = self.storage()
+                checks.persistence(self.previous("before-recreation"), after)
             return after
         if step == "hybrid-stream":
             return self.query("hybrid", streaming=True)
@@ -591,20 +670,27 @@ class Validation:
     def run(self):
         if self.args.resume:
             self.check_resume_target()
+        self.run_started = time.monotonic()
         self.save()
         self.workspace.data["active_run"] = str(self.root)
         self.workspace.data["latest_run"] = str(self.root)
         self.workspace.save()
         self.memory.active = True
         self.memory.start()
+        self.console.start()
+        if self.report["sleep_inhibitor"]["status"] == "PASS":
+            self.record_control("inhibitor", "Sleep inhibitor acquired", "PASS", detail="systemd-inhibit launched this child")
         code = 1
         try:
-            self.ops.register()
-            config = self.ops.config()
-            self.configuration_checked = True
-            self.report["workspace_disk_available_bytes"] = shutil.disk_usage(self.workspace.root).free
-            if self.report["workspace_disk_available_bytes"] < 64 * 1024 ** 2:
-                raise Incomplete("Less than 64 MiB free for evidence; no expensive operation started")
+            with self.control("workspace", "Local prerequisites and owned workspace"):
+                self.ops.register()
+            with self.control("config", "Resolved Compose configuration"):
+                config = self.ops.config()
+                self.configuration_checked = True
+            with self.control("disk", "Evidence storage space"):
+                self.report["workspace_disk_available_bytes"] = shutil.disk_usage(self.workspace.root).free
+                if self.report["workspace_disk_available_bytes"] < 64 * 1024 ** 2:
+                    raise Incomplete("Less than 64 MiB free for evidence; no expensive operation started")
             if "config" in self.report:
                 checks.require(self.evidence.verify(self.report["config"]) == config, "Resolved configuration changed on resume")
             else:
@@ -640,26 +726,42 @@ class Validation:
             for step in self.selection:
                 self.memory.check()
                 if step in self.report["steps"]:
-                    print(f"[{now()}] REUSE {step} (verified checkpoint)", flush=True)
+                    for key, value in self.historical_controls.items():
+                        if value["step"] == step:
+                            self.report["controls"][key] = value
+                    self.report["step_results"][step] = {"status": "PASS", "seconds": self.report["steps"][step].get("seconds"), "reused": True}
+                    self.console.emit("PASS", output.STEP_LABELS[step], "Verified checkpoint reused")
                     continue
+                self.current_step = step
                 self.phase = self.memory.phase = step
                 self.phase_started = time.monotonic()
-                print(f"[{now()}] START {step}", flush=True)
-                self.checkpoint(step, self.step(step))
-                print(f"[{now()}] PASS  {step}", flush=True)
+                self.report["step_results"][step] = {"status": "RUN", "seconds": None}
+                previous_activity = self.console.begin(output.STEP_LABELS[step])
+                try:
+                    self.console.emit("RUN", output.STEP_LABELS[step])
+                    self.checkpoint(step, self.step(step))
+                    self.report["step_results"][step] = {"status": "PASS", "seconds": self.report["steps"][step].get("seconds")}
+                finally:
+                    self.console.restore(previous_activity)
             self.report["status"] = "PASS"
             code = 0
         except (KeyboardInterrupt, SafetyStop) as error:
             self.memory.trip(str(error) or "Operator interruption")
             self.report["status"], code = "INTERRUPTED", 130
             self.report["error"] = type(error).__name__ + ": " + str(error)
+            self.stage_failure("INCOMPLETE", error)
         except Exception as error:
             if self.workspace.data["blocked"]:
                 self.memory.trip("Failed or uncertain operation")
             self.report["status"] = "INCOMPLETE" if isinstance(error, Incomplete) else "FAIL"
             self.report["error"] = type(error).__name__ + ": " + str(error)
             code = 3 if isinstance(error, Incomplete) else 1
+            self.stage_failure(self.report["status"], error)
         finally:
+            cleanup_started = time.monotonic()
+            self.current_step = "cleanup"
+            self.console.begin("Final cleanup")
+            self.console.emit("RUN", "Final cleanup")
             self.observer_end.set()
             self.memory.active = True  # Safety supervision continues through cleanup.
             if self.observer:
@@ -705,6 +807,9 @@ class Validation:
                 code = 130 if code == 0 else code
             if self.http:
                 self.http.abort()
+            self.report["cleanup_duration_seconds"] = time.monotonic() - cleanup_started
+            self.record_control("check", "Final cleanup", "PASS" if self.report["cleanup_confirmed"] else "INCOMPLETE",
+                                self.report["cleanup_duration_seconds"], self.report.get("cleanup_error", ""))
             self.report.update(finished_at=now(), exit_code=code, retained={
                 "volumes": self.workspace.data["volumes"], "images": self.workspace.data["images"]},
                 operator_intervention_required=bool(self.workspace.data["blocked"]))
@@ -712,11 +817,47 @@ class Validation:
                 self.report["status"] = "INTERRUPTED" if code == 130 else "INCOMPLETE"
             self.report["safety"] = getattr(self.ops, "protection_reports", [])
             self.save()
-            if self.report["cleanup_confirmed"] and not self.workspace.data["blocked"]:
-                self.workspace.data["active_run"] = None
-                self.workspace.save()
-            self.summary()
-        return code
+            try:
+                self.summary()
+                if self.report["cleanup_confirmed"] and not self.workspace.data["blocked"]:
+                    self.workspace.data["active_run"] = None
+                    self.workspace.save()
+            except Exception as error:
+                self.finalization_failure(error)
+                self.report.setdefault("presentation", {}).update(inventory_generation="FAIL", inventory_verification="NOT_OBSERVED")
+                self.console.emit("FAIL", "Evidence report finalization", str(error)[:500])
+                # Preserve a truthful outcome even when an observation file is
+                # malformed. A wholly unavailable evidence filesystem may also
+                # prevent this last write; never hide that console diagnostic.
+                try:
+                    self.write_summary()
+                except Exception as write_error:
+                    self.console.emit("FAIL", "Final report write", str(write_error)[:500])
+                self.console.put(output.render(self.report, self.selection, self.root), final=True)
+            finally:
+                self.console.close()
+        return self.report["exit_code"]
+
+    def stage_failure(self, status, error):
+        if self.current_step in self.report["steps"]:
+            # A signal may arrive after the durable PASS but before the next
+            # stage begins (or before its presentation state is updated).
+            entry = self.report["steps"][self.current_step]
+            self.report["step_results"][self.current_step] = {"status": "PASS", "seconds": entry.get("seconds")}
+            self.console.emit(status, "Validation stopped after checkpoint", str(error)[:500])
+            return
+        if self.current_step in self.selection:
+            self.report["step_results"][self.current_step] = {"status": status,
+                "seconds": time.monotonic() - self.phase_started}
+        self.record_control("stage", output.STEP_LABELS.get(self.current_step, "Preflight completion"), status,
+                            detail=str(error)[:500])
+
+    def finalization_failure(self, error):
+        self.report["finalization_error"] = str(error)[:2000]
+        if self.report.get("exit_code") == 130 or self.report["status"] == "INTERRUPTED":
+            self.report.update(status="INTERRUPTED", exit_code=130)
+        else:
+            self.report.update(status="FAIL", exit_code=1)
 
     def summary(self):
         observations = {"host_samples": 0, "host_available_min_sample_bytes": None,
@@ -740,30 +881,48 @@ class Validation:
                 cgroup_current_max_sample_bytes=max(cgroup) if cgroup else None,
                 docker_stats_samples=sum(bool((row.get("docker_stats") or {}).get("MemUsage")) for row in resources),
                 ollama_metadata_samples=sum(isinstance((row.get("ollama_residence") or {}).get("models"), list) for row in resources))
+            docker_samples = [output.docker_memory((row.get("docker_stats") or {}).get("MemUsage")) for row in resources]
+            docker_samples = [value for value in docker_samples if value is not None]
+            observations["docker_memory_max_sample_bytes"] = max(docker_samples) if docker_samples else None
         self.report["resource_observations"] = observations
-        self.save()
-        text = ["# Container validation", "", f"Profile: {self.args.profile}",
-                f"Status: {self.report['status']} (exit {self.report['exit_code']})",
-                f"Cleanup confirmed: {self.report['cleanup_confirmed']}",
-                f"Operator intervention required: {self.report['operator_intervention_required']}", "",
-                "| Step | Result |", "|---|---|"]
-        text += [f"| {step} | {'PASS (verified evidence)' if step in self.report['steps'] else 'NOT_RUN'} |" for step in self.selection]
-        if "hybrid" in self.report["steps"]:
-            try:
+        self.report["total_duration_seconds"] = time.monotonic() - self.run_started
+        view = {"inventory_generation": "NOT_RUN", "inventory_verification": "NOT_OBSERVED",
+                "e5_revision": "Configured: " + str(self.args.e5_revision or "Unavailable") + "; not verified"}
+        try:
+            if self.report["step_results"].get("e5", {}).get("status") == "PASS":
+                view.update(e5_status="PASS", e5_revision="Verified: " + self.previous("e5")["manifest"]["revision"])
+            if self.report["step_results"].get("hybrid", {}).get("status") == "PASS":
                 cold = self.previous("hybrid")["cache_initially_empty"]
-                text += ["", "Initial SQLite cache: " + ("empty; cold writes observed" if cold else "populated; no new cold claim")]
-            except (ValueError, OSError):
-                text += ["", "Initial cache evidence is invalid; no cold/warm claim."]
-        text += ["", "Measurements are samples, not exhaustive peaks. Host Ollama is outside the API cgroup.",
-                 "Resource observations: `" + json.dumps(observations) + "`.",
-                 "Missing auxiliary observations remain unavailable, not zero. Model residence is not activity or termination proof.",
-                 "Named volumes and validation images are retained; no prune or volume deletion.",
-                 "This report does not establish scientific accuracy or lift historical reservations."]
-        if self.report.get("error"):
-            text += ["", self.report["error"]]
-        path = safe_path(self.root, "summary.md")
-        # Only the summary of this owned run is refreshed on resume.
-        path.write_text("\n".join(text) + "\n")
+                view.update(cache_status="PASS", cache_detail="Initially empty; cold writes observed" if cold else "Populated; no new cold claim")
+        except (ValueError, OSError, KeyError) as error:
+            view.update(e5_status="NOT_OBSERVED", cache_status="NOT_OBSERVED", cache_detail="Evidence unavailable: " + str(error))
+        persistence = self.report["step_results"].get("persistence", {}).get("status", "NOT_RUN")
+        view.update(persistence_status=persistence, persistence_detail="SQLite rows/digests and E5 snapshot compared" if persistence == "PASS" else "Not established")
+        if self.args.unload_ollama:
+            unloads = [self.report["controls"].get(step + "/unload", {}).get("status", "NOT_RUN")
+                       for step in ("hybrid", "direct", "document", "graph", "hybrid-stream")]
+            done = unloads.count("PASS")
+            status = "FAIL" if "FAIL" in unloads else "PASS" if done == 5 else "INCOMPLETE" if done or "INCOMPLETE" in unloads else "NOT_RUN"
+            view.update(unload_status=status, unload_detail=f"Requested; {done}/5 normally completed queries acknowledged and absence observed")
+        self.report["presentation"] = view
+        try:
+            # These bytes are final only if inventory publication succeeds. On
+            # failure rewrite both reports with FAIL; no verification is implied.
+            view["inventory_generation"] = "PASS"
+            self.write_summary()
+            self.inventory()
+        except Exception as error:
+            view["inventory_generation"] = "FAIL"
+            self.finalization_failure(error)
+            self.console.emit("FAIL", "Evidence report/inventory finalization", str(error)[:500])
+            self.write_summary()
+        self.console.put(output.render(self.report, self.selection, self.root), final=True)
+
+    def write_summary(self):
+        self.save()
+        safe_path(self.root, "summary.md").write_text(output.render(self.report, self.selection, self.root))
+
+    def inventory(self):
         inventory = {}
         for candidate in sorted(self.root.rglob("*")):
             path = safe_path(self.root, candidate.relative_to(self.root))
@@ -772,7 +931,6 @@ class Validation:
                                "Unexpected material in owned evidence directory")
                 inventory[path.relative_to(self.root).as_posix()] = digest(path)
         write_json(safe_path(self.root, "SHA256.json"), inventory, replace=True)
-        print(f"[{now()}] {self.report['status']}; exit={self.report['exit_code']}; report={self.root}", flush=True)
 
 
 def datetime_id():
@@ -794,6 +952,7 @@ def parser():
     result.add_argument("--exclusive-ollama", action="store_true", help="Operator attests exclusive use of the host Ollama endpoint")
     result.add_argument("--unload-ollama", action="store_true", help="Unload only this run's exact model after normally completed queries")
     result.add_argument("--inhibit-sleep", action="store_true", help="Temporarily inhibit Linux sleep using systemd-inhibit")
+    result.add_argument("--inhibitor-child", action="store_true", help=argparse.SUPPRESS)
     result.add_argument("--memory-wait-seconds", type=float, default=180)
     result.add_argument("--max-tokens", type=int, default=1024)
     result.add_argument("--dry-run", action="store_true", help="Print an inert operational outline; no files, Docker or HTTP")
@@ -833,6 +992,7 @@ def main(argv=None):
         # Re-exec once, without an inhibitor flag: the child owns normal signals/exit status.
         original = list(sys.argv[1:] if argv is None else argv)
         original.remove("--inhibit-sleep")
+        original.append("--inhibitor-child")
         os.execvp("systemd-inhibit", ["systemd-inhibit", "--what=sleep", "--mode=block",
                                      "--why=BioNoesis container validation", sys.executable, __file__, *original])
     try:

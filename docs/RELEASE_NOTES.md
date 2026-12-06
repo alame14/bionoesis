@@ -33,8 +33,16 @@ Reusable `scripts/docker-smoke-test.sh` and `scripts/docker-validation.sh` add a
 dedicated persistent workspace, stable isolated image tags, a five-generation
 sequential full path, verified checkpoints/resume and optional operator-exclusive
 Ollama unloading. The host runner uses only Python's standard library. Their
-synthetic tests are distinct from the pending independent review and real trials
-of this new tooling. No new release, tag or publication is declared.
+synthetic tests are distinct from real trials. T05 reference `bfbca55` is qualified:
+the real smoke test passed, 14/14 operational stages completed with exit 0 and no
+manual intervention, 956 containerized tests passed, and the evidence was
+independently reviewed. Historical reservations are retained. The separate T06
+qualification is still in progress. Presentation-only improvements add English per-control outcomes,
+30-second cached-observation heartbeats, child-side sleep-inhibitor confirmation,
+and matching final terminal/Markdown tables with sampled metrics and explicit
+unavailable states. Inventory generation is distinct from inventory verification.
+This latest presentation revision has not been operationally validated. No new
+release, tag or publication is declared.
 Earlier reservations are retained. See [deployment](CONTAINERS.md) and
 [validation status](CONTAINER_VALIDATION.md).
 

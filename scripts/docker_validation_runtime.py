@@ -193,6 +193,8 @@ class Memory:
         self.trip_lock = threading.Lock()
         self.samples = queue.Queue(maxsize=10)
         self.writer = None
+        self.latest_sample = None
+        self.on_wait = None
 
     def check(self):
         if self.tripped.is_set():
@@ -209,6 +211,7 @@ class Memory:
 
     def sample(self):
         sample = {"utc": now(), "monotonic": self.clock(), "phase": self.phase, **self.measure()}
+        self.latest_sample = sample
         available = sample.get("available")
         valid = type(available) is int and available >= 0
         self.low = self.low + 1 if valid and available < .75 * GIB else 0
@@ -251,6 +254,7 @@ class Memory:
         while True:
             self.check()
             available = self.measure().get("available")
+            self.latest_sample = {"available": available, "phase": self.phase}
             if type(available) is not int or available < 0:
                 raise Incomplete("Host memory measure unavailable; no work admitted")
             if available >= MINIMUM[mode] * GIB:
@@ -259,7 +263,11 @@ class Memory:
             remaining = deadline - self.clock()
             if remaining <= 0:
                 raise Incomplete(f"Fixed {MINIMUM[mode]} GiB memory gate refused {mode}")
-            print(f"[{now()}] Waiting for {MINIMUM[mode]} GiB ({available / GIB:.2f} available)", flush=True)
+            message = f"Waiting for {MINIMUM[mode]} GiB ({available / GIB:.2f} available)"
+            if self.on_wait:
+                self.on_wait(message)
+            else:
+                print(f"[{now()}] {message}", flush=True)
             self.sleep(min(5, remaining))
 
     def close(self):
