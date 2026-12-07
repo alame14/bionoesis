@@ -1,5 +1,24 @@
 # Local container deployment
 
+## Qualified release scope
+
+Final reference `68fa087` completed Linux/CPU operational qualification on December
+7, 2026: 979 native tests passed (four skipped), 983 containerized tests passed,
+14/14 operational stages and final cleanup passed, and 51 controls passed with one NOT_RUN (E5
+acquisition unnecessary). Five generations and five Ollama unloads succeeded;
+38 SQLite entries persisted after recreation, E5 identity was verified unchanged,
+and NDJSON streaming/exact reconstruction passed. No manual intervention or
+emergency protection trigger occurred. All 2,356 SHA-256 inventory entries were
+independently verified; this is not an authenticity guarantee.
+
+Use **smoke** for deployment/readiness checks without generation, biological
+retrieval or E5 preparation; use **full** for regression, five real generations,
+persistence and streaming checks. Observed durations were 19.26 seconds for the December 6 smoke
+and 734.77 seconds for recurrent full validation, not universal guarantees.
+Automated tests simulate services and are distinct from these real observations.
+The two minor disconnect-window observation reservations from initial reference
+`8a2cea8` remain. See [procedures and limits](CONTAINER_VALIDATION.md).
+
 ## Images and offline tests
 
 The Dockerfile uses Python 3.12.16 on Debian Bookworm, pinned by digest, and
@@ -96,9 +115,8 @@ its generation URL. It adds no authentication and must not expose Ollama publicl
 
 A read-only `/api/tags` check from the API container should precede real runs;
 it must succeed and list the requested exact model name. Host-local success alone
-does not prove container reachability. The original implementation probe was
-permission-denied and was not bypassed; a subsequently authorized real campaign
-qualified reachability on `8a2cea8`. Each new validation checks it again.
+does not prove container reachability. Reachability was qualified in the real campaign on `8a2cea8`.
+Each new validation checks it again.
 
 ## Persistent storage and explicit E5 preparation
 
@@ -124,12 +142,15 @@ The operator must approve model acquisition first. Select and record an immutabl
 The reference E5 revision for this deployment is
 `614241f622f53c4eeff9890bdc4f31cfecc418b3`. This revision was acquired and verified
 in the historical real campaign. Recording it is not authorization to download
-it again or proof that a new volume is ready:
+it again or proof that a new volume is ready. Ensure the API is idle or stopped
+before preparing its model volume; the runtime image must be built first:
 
 ```bash
+docker compose build api
 export BIONOESIS_E5_REVISION=614241f622f53c4eeff9890bdc4f31cfecc418b3
 docker compose config prepare-e5
 docker compose run --rm --no-deps prepare-e5
+docker compose up -d api
 docker compose exec -T api python src/prepare_embeddings.py --cache-dir /data/models/hub --verify
 ```
 
@@ -163,7 +184,10 @@ the API is using it. Missing E5 does not prevent health/direct/graph operation,
 but document/hybrid requires a complete prepared snapshot.
 
 The historical `8a2cea8` campaign demonstrated fresh E5 acquisition and populated
-SQLite/E5 reuse after recreation. A new workspace still needs its own explicit
+SQLite/E5 reuse after recreation. The reusable validation reference `bfbca55` also qualified E5
+preparation in a fresh environment on December 4, 2026. Final `68fa087` validation
+was recurrent, reusing persistent SQLite/E5 caches without another acquisition;
+this is not a fresh-host installation check. A new workspace still needs its own explicit
 preparation and verification. Record hashes, run cold/warm queries, recreate with
 `down`/`up -d`, verify hashes again and confirm cache reuse from metrics. Merely
 recreating empty volumes is not proof of SQLite or real-model reuse.
@@ -193,8 +217,7 @@ docker compose cp api:/tmp/anxa2-direct-01.json experiments/anxa2-direct-01.json
 ```
 
 The final two commands perform real generation and copy its private export;
-they are documentation, not operations performed during implementation/review
-corrections. Choose fresh container and host filenames and create the host
+run them only when intentionally performing a real experiment. Choose fresh container and host filenames and create the host
 `experiments/` directory beforehand. CLI exclusive creation protects the container
 file, but `compose cp` may overwrite an existing host file: check its absence
 manually before copying. `/tmp` exports disappear on container recreation; copy
@@ -212,16 +235,18 @@ docker stats --no-stream
 docker compose exec -T api cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events
 ```
 
-The existing application guards are unchanged. Compose imposes no extra memory
-limit: cgroup `memory.max` may be `max`. Setting a limit does not calibrate the
-application's guards. Container `psutil.virtual_memory()` generally reflects host
+The application instruments memory; its API admission is exclusive per server
+process, not a memory-based admission policy. The host-memory admission thresholds
+and emergency supervision belong to the separate validation runner, not ordinary
+Compose or CLI execution. Compose imposes no extra memory limit: cgroup
+`memory.max` may be `max`. Setting a limit does not calibrate the runner's guards. Container `psutil.virtual_memory()` generally reflects host
 memory, not cgroup headroom; `memory.current` includes container processes and
 charged cache, unlike Python RSS. Docker stats may subtract inactive file cache.
 Compare timestamped host availability, Python RSS, cgroup usage/limit/events and
 host Ollama usage separately. None is a continuous peak measurement or a combined
 Python-plus-Ollama budget. Host Ollama is outside this container's cgroup. Missing
 cgroup files on other platforms must be reported, not interpreted as unlimited
-safe memory. Do not lower guards. The application does not unload models
+safe memory. The application does not unload models
 automatically. The separate [validation procedures](CONTAINER_VALIDATION.md)
 offer explicit, operator-exclusive unloading only after confirmed normal completion.
 

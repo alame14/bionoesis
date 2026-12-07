@@ -295,6 +295,10 @@ The completed v0.1.2 real-world campaign corroborated Ollama-side cancellation
 with server logs under the tested conditions; this is not a general guarantee.
 The concurrent-rejection window after an early disconnect was not observed and
 remains a minor validation reservation, not an observed application failure.
+The v0.1.3 container campaign separately validated general concurrent rejection,
+cooperative cancellation, and recovery. Two disconnect-specific rejection windows
+were not observed; later reusable smoke/full profiles do not repeat those timing-specific
+checks.
 See the [release notes](RELEASE_NOTES.md) for the validation summary and retained
 limitations.
 

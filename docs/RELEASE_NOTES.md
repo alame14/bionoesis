@@ -1,6 +1,6 @@
 # Release notes
 
-## v0.1.3 — Local container deployment (unreleased)
+## v0.1.3 — Containerization
 
 - Python 3.12.16 slim Bookworm image pinned by digest, CPU-only PyTorch and a
   non-root runtime; no Conda or model weights in the image.
@@ -12,7 +12,9 @@
 - Separate test image, without volumes, personal caches, Ollama or external
   network; real dependency import and container-isolation smoke tests.
 - Public result **1.0**, NDJSON **1.0**, CLI export **1.3**, engine behavior and
-  conservative memory guards are preserved. Application version becomes 0.1.3.
+  process-local exclusive API admission are preserved. Memory supervision and the
+  conservative thresholds used during validation belong to the validation runner,
+  not ordinary application execution. Application version becomes 0.1.3.
 
 Independent-review corrections add shared CLI/API generation-URL validation,
 an exhaustive container version inventory (including the initial CPU install),
@@ -33,25 +35,42 @@ Reusable `scripts/docker-smoke-test.sh` and `scripts/docker-validation.sh` add a
 dedicated persistent workspace, stable isolated image tags, a five-generation
 sequential full path, verified checkpoints/resume and optional operator-exclusive
 Ollama unloading. The host runner uses only Python's standard library. Their
-synthetic tests are distinct from real trials. T05 reference `bfbca55` is qualified:
-the real smoke test passed, 14/14 operational stages completed with exit 0 and no
-manual intervention, 956 containerized tests passed, and the evidence was
-independently reviewed. Historical reservations are retained. The separate T06
-qualification is still in progress. Presentation-only improvements add English per-control outcomes,
+synthetic tests are distinct from real trials. The initial reusable validation
+reference `bfbca55` is qualified: the real smoke test passed, 14/14 operational
+stages and final cleanup completed with exit 0 and no manual intervention,
+956 containerized tests passed, and the evidence was independently reviewed.
+That campaign also established fresh-environment E5 preparation on December 4,
+2026. Presentation improvements add English per-control outcomes,
 30-second cached-observation heartbeats, child-side sleep-inhibitor confirmation,
 and matching final terminal/Markdown tables with sampled metrics and explicit
 unavailable states. Inventory generation is distinct from inventory verification.
-This latest presentation revision has not been operationally validated. No new
-release, tag or publication is declared.
-Earlier reservations are retained. See [deployment](CONTAINERS.md) and
+Final reference **`68fa087`** completed qualification on **December 7, 2026**:
+
+- **979 native tests passed, four skipped; 983 containerized tests passed**.
+- **14/14 operational stages and final cleanup passed; 51 controls PASS,
+  one NOT_RUN** because E5 acquisition was unnecessary with the persistent
+  prepared snapshot.
+- Smoke (December 6): **19.26 seconds**; recurrent full validation
+  (December 7): **734.77 seconds**.
+- Five real Ollama generations and five unloads succeeded; **38 SQLite entries**
+  persisted after recreation and E5 identity was verified unchanged.
+- NDJSON streaming and exact answer reconstruction passed.
+- No manual intervention or emergency protection trigger occurred.
+- **2,356/2,356 SHA-256 inventory entries** were independently verified.
+
+These durations are observations on the qualified host, not universal guarantees
+or controlled performance comparisons. The recurrent campaign reused persistent
+caches; it does not represent a new E5 acquisition or a fresh-host installation.
+Automated regression uses simulated retrieval/inference; real operational checks
+complement it without establishing scientific accuracy or universal memory safety.
+The two historical disconnect-window reservations remain; the reusable profiles
+do not repeat that timing-specific coverage. See [deployment](CONTAINERS.md) and
 [validation status](CONTAINER_VALIDATION.md).
 
 ## v0.1.2 — Local REST API
 
 Technical and experimental validation is complete, with one minor observation
-reservation and the earlier validation reservations retained below. This document
-does not declare publication: release approval, tags and publication remain human
-actions.
+reservation and the earlier validation reservations retained below.
 
 ## Added
 
@@ -118,14 +137,15 @@ from an uninterruptible native call. The event-buffer bound is not an overall
 memory cap. No controlled performance gain or scientific answer-quality improvement
 is claimed.
 
-The reservations retained from v0.1.1 remain open:
+Status of the reservations retained from v0.1.1:
 
 - Abstract fallback after an unsuccessful full-text acquisition is covered by
   simulated tests but has not been observed in real conditions. Successful live
   full-text retrieval does not close this reservation.
-- E5 installation in a fresh environment is documented but has not been
-  experimentally verified. Validated cold/warm reuse does not establish a fresh
-  installation check.
+- At v0.1.2, E5 installation in a fresh environment had not been experimentally
+  verified. Fresh container E5 preparation was subsequently qualified in v0.1.3,
+  including the reusable validation campaign on December 4, 2026; this does not establish fresh native
+  installation or reproducibility on every host.
 
 See [API reference](API.md), [architecture](ARCHITECTURE.md) and the
 [README](../README.md) for launch instructions and detailed guarantees.

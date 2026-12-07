@@ -8,7 +8,7 @@ Engine processing is synchronous. The CLI and API share an
 application service; HTTP work is isolated from the ASGI event loop in a single
 calculation thread. The four retrieval modes share a common Ollama client.
 
-For setup and CLI options, see the [README](../README.md).
+For setup, see the [README](../README.md); for command-line options, see the [CLI guide](CLI.md).
 
 ## Modules and data flow
 
@@ -71,6 +71,7 @@ errors or terminal NDJSON error events after stream headers have been sent.
 | `src/europe_pmc.py` | Search Europe PMC; retrieve abstracts/available XML bodies; preserve publication metadata |
 | `src/retrieval.py` | Split text into passages; rank normalized E5 embeddings using NumPy |
 | `src/embedding_model.py` | Identify trusted local E5 snapshots and verify controlled local encoder loads |
+| `src/prepare_embeddings.py` | Explicitly prepare a pinned E5 snapshot and verify its SHA-256 manifest |
 | `src/document.py` | Orchestrate document retrieval, embedding, selection, and document-only generation |
 | `src/uniprot.py` | Resolve a human protein and parse selected annotations with their field paths/evidence |
 | `src/graph.py` | Select complete annotations across categories and build a structured prompt |
@@ -172,6 +173,47 @@ Lightweight local revision lookup uses `huggingface_hub`, already installed by
 Sentence Transformers, without initializing the encoder. The cache implementation
 requires no additional dependency. Cache identities include installed encoding-library
 versions; no automatic package installation or model download is needed by tests.
+
+## Container deployment architecture
+
+Docker Compose runs the API in a non-root Python runtime image with one Uvicorn
+worker, without Conda. The engine is shared with native CLI/API execution.
+Ollama remains on the host; on Linux a restricted host listener or relay must
+make it reachable from the Docker network.
+
+```text
+Host machine
+  HTTP client
+      |
+      v
+  127.0.0.1:8000 (published on loopback)
+      |
+      v
+  BioNoesis API container
+      FastAPI / Uvicorn --> shared application service
+                                    |
+                           retrieval / generation -----> Host Ollama
+                                    |                   (via host gateway/relay)
+                           +--------+--------+
+                           |                 |
+                       SQLite volume     E5 volume
+                       (read/write)      (read-only for API)
+```
+
+The E5 preparation service is opt-in and writes the model volume separately,
+before normal document/hybrid use. Preparation pins an immutable revision and
+publishes a manifest-verified local snapshot; normal runtime queries retain
+lightweight identity checks rather than hashing the weights. Named volumes
+survive container recreation. A separate offline test image has neither external
+network access nor persistent volumes.
+
+The API's exclusive admission is process-local. Ordinary Compose execution does
+not enforce the host-memory admission thresholds or optional Ollama unloading
+implemented by the dedicated validation runner. There is no adaptive memory
+policy in the application, and Compose does not impose an extra memory limit.
+
+See [deployment instructions](CONTAINERS.md) and
+[container validation procedures](CONTAINER_VALIDATION.md).
 
 ## Main data structures and interfaces
 
@@ -294,11 +336,13 @@ combining evidence is not guaranteed to improve the answer.
 ## Local generation
 
 `llm.generate_answer` prepends a language instruction and posts to
-`http://localhost:11434/api/generate` with the requested model, `stream: false` by default,
+the configured generation endpoint (native default
+`http://localhost:11434/api/generate`) with the requested model, `stream: false` by default,
 `think: false`, and `options.num_predict`. The default model is `qwen3.5:2b`.
-The CLI preserves the source-constant endpoint default. The API passes its
-administratively configured endpoint explicitly, without per-request mutation of
-module globals. Generation is synchronous; there is no automatic retry.
+The CLI and API share URL validation and honor the administrative
+`BIONOESIS_OLLAMA_URL` override. The API passes the configured endpoint
+explicitly, without per-request mutation of module globals. In Compose the
+default endpoint is `http://host.docker.internal:11434/api/generate`. Generation is synchronous; there is no automatic retry.
 
 ### Streaming contract
 
@@ -800,6 +844,9 @@ cryptographic attestation of their current bytes. Weights and tokenizer payloads
 are not read or hashed for identity, avoiding large warm-cache I/O. There is no
 remote check or additional encoder loading solely for provenance.
 Caller-provided encoders remain outside the shared E5 identity/cache contract.
+The separate container preparation and verification commands explicitly hash
+the snapshot files; these do not change the normal runtime identity contract.
+See [E5 preparation](CONTAINERS.md#persistent-storage-and-explicit-e5-preparation).
 
 Cached vectors must be finite normalized float32 one-dimensional arrays. Incompatible
 cached shapes trigger recalculation of the rejected entries, including a fully
@@ -869,3 +916,29 @@ and after client disconnection, with a non-interrupted control and timestamps.
 `ollama ps` establishes model residency, not whether a specific generation is
 still computing. Report cancellation, continued work, or an inconclusive outcome
 only from those observations; no server-cancellation result is assumed here.
+
+
+## Automated tests
+
+Install the development requirements in the prepared native Python environment
+and run the offline suite from the repository root:
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pip check
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m pytest -q
+```
+
+The tests simulate HTTP, embeddings and generation. They verify software behavior,
+not scientific answer quality or live-service availability. Direct ASGI tests cover
+incremental output, disconnects, back-pressure, exclusive admission and resource
+cleanup. Local-process Uvicorn tests use loopback HTTP, synthetic work and simulated
+blocked output to verify graceful shutdown and worker-owned SQLite cleanup.
+An isolated process test forbids model imports and network access during lightweight
+endpoint checks. Dependency installation still requires network access unless
+packages are available locally.
+
+For the separate offline Docker test target and real operational procedures, see
+[container deployment](CONTAINERS.md#images-and-offline-tests) and
+[container validation](CONTAINER_VALIDATION.md). Version-specific regression outcomes
+and real observations are recorded in [release notes](RELEASE_NOTES.md).

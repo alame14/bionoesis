@@ -10,16 +10,39 @@ not silently completed tests. Historical checks reported 773 native tests passin
 (four image-only skips) and 777 isolated image tests passing. Fresh E5 preparation
 and populated SQLite/E5 persistence were demonstrated in that campaign.
 
-The reusable procedures below are a **separate implementation**. T05 tooling
+The reusable procedures below are a **separate implementation**. The initial reusable-tooling
 reference **`bfbca55` is qualified**: the real smoke test passed, **14/14 operational
-stages** completed without manual intervention (exit 0), **956 containerized tests
+stages** and final cleanup completed without manual intervention (exit 0), **956 containerized tests
 passed**, and the evidence was independently reviewed. Historical reservations
 are retained. This does not retroactively change the historical failed smoke
-described below. The separate **T06 qualification is in progress**: its latest
-presentation-only revision still requires final
-operational validation; its synthetic tests do not establish real Docker behavior. No release
-or publication is implied. These procedures do not repeat the historical campaign's
+described below. **Final reference `68fa087` is qualified** following the December 7,
+2026 campaign. The December 4 campaign also established E5 preparation in a fresh
+environment; the final campaign instead reused persistent caches. These procedures do not repeat the historical campaign's
 disconnects, active shutdowns, fine concurrency windows, CLI exports or error matrix.
+
+### Final observed results — December 7, 2026
+
+| Check | Observed result |
+|---|---|
+| Native automated regression | 979 passed, four image-only tests skipped |
+| Containerized automated regression | 983 passed |
+| Operational full stages | 14/14 passed; final cleanup confirmed |
+| Individual controls | 51 PASS, one NOT_RUN (E5 acquisition unnecessary) |
+| Smoke duration (December 6) | 19.26 seconds |
+| Recurrent full duration | 734.77 seconds |
+| Real Ollama operations | Five generations and five unloads succeeded |
+| SQLite persistence after recreation | 38 entries preserved |
+| E5 identity | Unchanged and verified |
+| NDJSON | Streaming and exact reconstruction validated |
+| Manual intervention / emergency protection | None / none triggered |
+| Independent SHA-256 inventory verification | 2,356/2,356 entries verified |
+
+The durations describe this host and cache state, not universal guarantees or
+controlled speedups. Automated tests simulate external services; real generations,
+persistence and stream observations are separate experimental evidence, not
+scientific answer-quality validation. The final run is recurrent validation, not
+another acquisition or proof of a fresh-host installation. The two initial
+disconnect-window reservations remain unchanged.
 
 ## Live output and final summary
 
@@ -72,30 +95,24 @@ Python-process RSS are different scopes, not additive or exhaustive peaks. Host
 Ollama memory is outside the API cgroup.
 
 SHA-256 inventory **generation** covers the final `report.json`, `summary.md` and
-evidence files. It is not effective inventory **verification**: that remains
-NOT_OBSERVED because neither procedure adds a verification pass. Existing receipt
+evidence files. It is not effective inventory **verification**: the procedure's
+own verification control remains NOT_OBSERVED because neither procedure adds a
+verification pass. Existing receipt
 checks on reuse are preserved and do not verify the whole final inventory. If
 finalization fails, the global result cannot remain PASS, and any prior inventory
-is stale. Reports do not establish authenticity or scientific accuracy.
+is stale. The final campaign's 2,356/2,356 entries were verified independently
+afterward; this does not add an automatic inventory-verification pass to either
+procedure. Reports do not establish authenticity or scientific accuracy.
 
-Presentation-revision verification: **972 native offline tests passed, four
-image-only tests skipped**, including 20 new synthetic cases for reporting,
-progress, missing metrics, failure states, resume, inhibitor delegation and
-blocked/broken output isolation. Both Bash syntax checks and Git whitespace
-checks passed. No real Docker operation, download or inference was performed for
-this revision; final operational validation remains pending.
+Regression tests cover missing metrics, failure states, resume, inhibitor delegation,
+blocked or broken console output, interruptions at checkpoint boundaries and errors
+during finalization. Local subprocess cases verify interpreter shutdown and durable
+reports for exits 0, 3 and 130 with blocked stdout.
 
-Independent-review follow-up: **979 native offline tests passed, four image-only
-tests skipped**. Seven additional cases cover real subprocess shutdown with
-unconsumed stdout (exit 0/3/130 and durable reports), checkpoint-boundary
-interruptions, and secondary finalization errors after interruption. Bash syntax
-and Git whitespace checks pass. These are local/synthetic validations, without
-Docker or network, not the pending final T06 operational smoke.
-
-## Prerequisites and authority
+## Prerequisites and operator responsibilities
 
 - Linux, Bash, Python 3.12+ (standard library only), Docker Engine and Compose.
-  No Conda, application installation, Kenva directory, curl or Ollama CLI is needed.
+  No Conda, application installation, private project files, curl or Ollama CLI is needed.
 - The reviewed local daemon at `unix:///var/run/docker.sock`; Docker Desktop,
   remote daemons and other socket layouts are not supported by this procedure.
 - Review `Dockerfile` and `compose.yaml` before authorizing real work. The runner
@@ -109,12 +126,11 @@ Docker or network, not the pending final T06 operational smoke.
 - Full validation requires operator-exclusive Ollama use, real inference and
   UniProt/Europe PMC access. Use only the bundled, non-confidential ANXA2 question.
 
-Running a script delegates its child operations; a generic Python permission is
-not sufficient approval for previously denied Docker/network operations. Review
-and authorize the actual project, endpoint, fixed container probes and dynamic
-owned-container IDs separately. The scripts never modify agent permissions.
-All real runs also require acceptance of targeted emergency container stop:
-Docker can force termination after the stop grace. This cannot prove Ollama stopped.
+Real invocations perform Docker operations, and full validation can make
+external source requests and run local inference. Review the project, endpoint,
+resource ownership and requested operations before running them. All real runs
+also require acceptance of targeted emergency container stop: Docker can force
+termination after the stop grace. This cannot prove Ollama stopped.
 
 ## Commands
 
@@ -125,7 +141,7 @@ scripts/docker-smoke-test.sh --help
 scripts/docker-validation.sh --dry-run
 ```
 
-After independent review and **separate real-operation authorization**, a first smoke:
+After reviewing the prerequisites and intended operations, run a first smoke:
 
 ```bash
 scripts/docker-smoke-test.sh --build
@@ -139,7 +155,7 @@ scripts/docker-validation.sh --build --prepare-e5 \
   --allow-inference --allow-sources --exclusive-ollama --unload-ollama
 ```
 
-Recording this reference SHA is not authorization to download it. Preparation
+The explicit acquisition flag is required for a new download. Preparation
 uses the existing exact-file recipe and refuses nonempty/partial caches.
 No migration of historical experimental volumes is performed.
 Before any acquisition, the resolved preparation command must contain exactly the
@@ -278,7 +294,8 @@ the runner refuses rather than improvising a recreation.
 
 ## Resource supervision and unloading
 
-Admission thresholds remain fixed: direct/graph/build/tests **5 GiB**, document/E5
+The validation runner uses fixed host-memory admission thresholds (not application
+or Compose admission settings): direct/graph/build/tests **5 GiB**, document/E5
 preparation **5.5 GiB**, hybrid **6 GiB**, using host `MemAvailable`. The default
 recovery wait is 180 seconds per operation (`--memory-wait-seconds` 0–600). The
 margin is checked again immediately before expensive launch, including the initial
@@ -318,9 +335,9 @@ termination proof; exclusivity cannot be enforced against unrelated clients.
 
 Defaults: readiness 90 s, health request at most 3 s, regression 300 s, generation
 total 900 s, build/preparation 1800 s, cooperative idle drain 360 s and Docker stop
-grace 360 s. Commands and response size are bounded. O10 retries only health GET
+grace 360 s. Commands and response size are bounded. The runner retries only health GET
 transport failures under one monotonic deadline, with fresh connections. JSON,
-identity failures, inference POSTs and streams are never retried. O11 uses
+identity failures, inference POSTs and streams are never retried. The port availability check uses
 `SO_REUSEADDR`, bind and listen; only a recently confirmed owned cooperative stop
 permits up to 10 seconds of port retries, without extending the deadline or using
 `SO_REUSEPORT`. These limits cannot guarantee kernel/daemon or Ollama termination.
@@ -340,10 +357,10 @@ never inputs to the public repository or substitutes for human review.
 | 3 | Missing prerequisite, unavailable resource, incomplete coverage or required intervention |
 | 130 | Interruption or safety latch (an existing failure may retain exit 1/3 and a safety barrier) |
 
-Nominal estimates, not measured promises: smoke **1–3 minutes** with build cache;
-full **10–20 minutes** with images/E5 ready; a first E5 acquisition may add
-**5–10 minutes**. Builds and repeated bounded memory waits can take substantially
-longer. Actual T05 real-run durations remain to be measured after review.
+Observed: December 6 smoke **19.26 seconds** and December 7 recurrent full validation
+**734.77 seconds**, with persistent caches. These are not timing guarantees or
+estimates for fresh acquisition. Builds, downloads, hardware, source availability
+and repeated bounded memory waits can substantially change total duration.
 
 ## Synthetic verification
 
@@ -359,23 +376,19 @@ Orchestration tests use fake Docker/HTTP/memory and reject real subprocess/socke
 boundaries. Shell delegation tests execute only a fake Python interpreter; schema
 tests execute the exact fixed probe in-process against synthetic API responses.
 No Docker, model acquisition, inference or biological source is used by these tests.
-Real trials and final commit must wait for independent review and operator approval.
+Any new real trial requires separate operator approval; the completed qualification
+does not authorize further Docker operations, acquisition or inference.
 
-Implementation verification on December 4, 2026: **887 native offline tests passed,
-four image-only tests skipped**, including 114 added checks relative to `8a2cea8`.
-Both shell launchers pass Bash syntax checking; `pip check` reports no broken
-requirements. The updated Docker images and real procedures have not been run.
+The final qualified reference passed 979 native tests with four image-only tests
+skipped and 983 containerized tests. Coverage includes workspace ownership,
+latest-incomplete-only resume, effective image IDs and persistent-state changes,
+emergency stop timeouts, uncertain ownership, memory protection and the exact
+authorized E5 revision/environment. These synthetic checks do not replace the real
+qualification summarized above.
 
-Independent-review follow-up: **918 native offline tests passed, four image-only
-tests skipped**, with 31 additional counterchecks. These cover latest-incomplete-only
-resume, effective image IDs and persistent-state changes, emergency stop timeouts
-and uncertain ownership, startup/cleanup memory protection, and exact preparation
-revision/environment checks. Bash syntax and Git whitespace checks pass. No real
-Docker operation, model acquisition, inference or biological access was performed.
+## HTTP transport and historical operational limitation
 
-## HTTP reader follow-up
-
-The first authorized operational smoke built the runtime image and reached a
+The first operational smoke built the runtime image and reached a
 healthy container, but returned INCOMPLETE (exit 3). The host HTTP reader touched
 a descriptor already closed by `HTTPResponse.read1()` after a complete response.
 Cooperative cleanup was confirmed, image/volumes were preserved, and no memory
@@ -396,13 +409,10 @@ parsed NDJSON records and an HTTP-framing completion flag. This flag is not an
 inference-termination proof. Only health GET transport failures are retried, with
 bounded error messages and errno when available. No inference replay was added.
 
-Follow-up verification: **952 native offline tests passed, four image-only tests
-skipped**. Thirty new transport cases use genuine stdlib HTTP classes with local
-`socket.socketpair` transports, not mocked responses or external services. They
-cover complete/empty/truncated replies, Connection: close, chunked framing and
-trailers, incremental NDJSON/UTF-8, cancellation, deadlines and partial captures.
-Four additional checks cover health diagnostics and invalid health bodies.
-Bash syntax and Git whitespace checks pass. No Docker operation, acquisition,
-inference or biological access was performed during this correction, and the
-operational smoke has not been rerun. Changed code fingerprints require a new
-separately authorized campaign rather than resuming the old-code campaign.
+Transport tests use genuine standard-library HTTP classes with local
+`socket.socketpair` transports. They cover complete, empty and truncated
+replies, Connection: close, chunked framing, incremental NDJSON/UTF-8,
+cancellation, deadlines, partial captures and health diagnostics. The later
+corrected initial qualification and final campaigns passed; the original incomplete
+smoke remains a historical result. Changed code fingerprints require a new
+campaign rather than resuming an old-code campaign.
