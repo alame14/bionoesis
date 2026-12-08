@@ -40,5 +40,10 @@ summary { background: #edf2f6; padding: .45rem .65rem; border-radius: .35rem; }
 [role=tabpanel] { padding-top: 1rem; } .populated { min-height: 20rem; }
 pre, .verbatim { white-space: pre-wrap; overflow-wrap: anywhere; }
 footer { padding: .5rem 1.5rem; }
+.notice { background: #fff7df; border-color: #ba8a28; }
+.error { background: #fff0ef; border-color: #b54644; }
+.evidence { margin: .6rem 0; padding: 1rem; border: 1px solid #dce4ec; border-left: .25rem solid #0f766e; border-radius: .4rem; }
+.evidence p, .evidence details, [role=tabpanel] details { margin: .5rem 0; }
+.verbatim { max-width: 90ch; }
 @media (max-width: 55rem) { main { grid-template-columns: 1fr; } }
 @media (max-width: 40rem) { .stats, .phases { grid-template-columns: repeat(2, minmax(0,1fr)); } header { gap: .7rem; } }
