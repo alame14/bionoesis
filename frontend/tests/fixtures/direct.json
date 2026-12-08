@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0", "experiment_id": "1410885b-1ac2-438f-a139-8356b0f7342c",
+  "timestamp": "2026-01-01T00:00:00+00:00", "status": "completed", "question": "Synthetic question?",
+  "mode": "direct", "protein": {"input": "TEST", "resolved": null},
+  "configuration": {
+    "generation": {"language": "en", "timeout_seconds": 30, "stream": true, "think": false, "num_predict": 128},
+    "documentary": null, "structured": null,
+    "cache": {"enabled": true, "refresh": false, "ttl_seconds": 5, "allow_stale": false, "format_version": 1},
+    "source_requests": null
+  },
+  "models": {"generation": {"requested": "synthetic", "reported": "synthetic"}, "embeddings": null},
+  "retrieval": {"structured": [], "documentary": [], "operations": [], "statistics": null, "deduplication": null,
+    "omissions": {"structured": null, "documentary": null}},
+  "references": [], "context": null, "prompt": "Synthetic\nprompt", "answer": " é🧬\n ",
+  "metrics": {"pipeline_duration_seconds": 1.2, "preflight_duration_seconds": 0.1, "time_to_first_response_seconds": 0.5,
+    "generation": {"total_duration_seconds": 1, "load_duration_seconds": null, "prompt_eval_duration_seconds": null,
+      "prompt_eval_count": null, "eval_duration_seconds": 0.5, "eval_count": 2, "tokens_per_second": 4,
+      "done_reason": "stop", "time_to_first_token_seconds": 0.4},
+    "stage_durations_seconds": {"generation_call": 1}, "cache": {"counters": {}, "durations_seconds": {},
+      "stale_entries_used": 0, "avoided": {}, "estimated_saved_duration_seconds": null},
+    "retry_wait_duration_seconds": null, "memory": {"scope": "current_python_process_rss_snapshots", "python_rss_max_observed_bytes": null},
+    "context_characters": null, "prompt_characters": 16, "hybrid_prompt_characters": null},
+  "degradation": {"active": false, "events": []}, "warnings": []
+}
