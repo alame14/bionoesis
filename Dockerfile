@@ -1,9 +1,14 @@
 FROM node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS web
 WORKDIR /web
+RUN node_version="$(node --version)" \
+    && echo "Builder base: Node.js $node_version, npm $(npm --version)" \
+    && test "$node_version" = "v26.13.1" \
+    && npm install --global npm@12.2.2 --ignore-scripts --no-audit --no-fund \
+    && npm_version="$(npm --version)" \
+    && echo "Web toolchain: Node.js $node_version, npm $npm_version (expected v26.13.1 / 12.2.2)" \
+    && test "$npm_version" = "12.2.2"
 COPY frontend/package.json frontend/package-lock.json ./
-RUN node -e "if (process.versions.node !== '26.13.1') process.exit(1)" \
-    && npm --version | grep -E '^12\.' \
-    && npm ci --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 COPY frontend/index.html frontend/vite.config.ts frontend/tsconfig.json ./
 COPY frontend/src/ ./src/
 RUN npm run build

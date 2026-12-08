@@ -21,6 +21,13 @@ The two minor disconnect-window observation reservations from initial reference
 
 ## Images and offline tests
 
+The web build stage uses the digest-pinned Node.js 26.13.1 Bookworm slim image.
+That image ships npm 11.20.0. The Dockerfile prints the bundled versions,
+installs npm 12.2.2 inside that stage, verifies the exact Node.js and npm
+versions, then runs `npm ci` against `frontend/package-lock.json`.
+Only the compiled assets are copied into the Python runtime; this installation
+does not change npm on the host.
+
 The Dockerfile uses Python 3.12.16 on Debian Bookworm, pinned by digest, and
 PyTorch 2.15.0+cpu. Conda is not required inside the image. Shared application
 requirements are unchanged. `requirements-docker.lock` records the complete

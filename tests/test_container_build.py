@@ -60,6 +60,10 @@ def test_nominal_compose_defaults_preserved_with_validation_parameters():
 def test_web_inputs_and_build_products_are_isolated():
     web, runtime = stage("web"), stage("runtime")
     assert re.fullmatch(r"FROM node:26\.\d+\.\d+-bookworm-slim@sha256:[0-9a-f]{64} AS web", web.splitlines()[0])
+    assert (web.index('test "$node_version" = "v26.13.1"')
+            < web.index("npm install --global npm@12.2.2 ")
+            < web.index('test "$npm_version" = "12.2.2"')
+            < web.index("RUN npm ci "))
     assert "npm ci " in web and "RUN npm run build" in web
     assert "COPY --from=web /web/dist/ ./frontend/dist/" in runtime
     assert "node_modules" not in runtime and "npm" not in runtime
