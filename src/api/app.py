@@ -3,11 +3,13 @@
 import asyncio
 from contextlib import asynccontextmanager
 import logging
+from pathlib import Path
 import uuid
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
@@ -22,6 +24,7 @@ from query_options import LANGUAGES, MODE_SOURCES, MODES
 from settings import ServerSettings, VERSION
 
 logger = logging.getLogger("bionoesis.api")
+WEB_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 ERROR_RESPONSES = {code: {"model": ErrorResponse} for code in (409, 422, 500, 502, 503, 504)}
 
 
@@ -156,5 +159,14 @@ def create_app(settings: ServerSettings | None = None):
     async def stream_query(payload: QueryRequest):
         """Stream NDJSON; failures after HTTP 200 are terminal error events."""
         return admit(payload, stream=True)
+
+    index = WEB_DIST / "index.html"
+    assets = WEB_DIST / "assets"
+    if index.is_file() and assets.is_dir():
+        @app.get("/", include_in_schema=False)
+        async def web_index():
+            return FileResponse(index, headers={"Cache-Control": "no-cache"})
+
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
     return app

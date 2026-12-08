@@ -8,7 +8,7 @@ from pathlib import Path
 from cache import CacheConfig
 from llm import DEFAULT_MODEL, OLLAMA_URL, validate_ollama_url
 
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 
 
 @dataclass(frozen=True)

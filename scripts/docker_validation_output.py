@@ -28,6 +28,7 @@ def control_catalog(selection):
         if step == "smoke":
             rows[step] = [("startup", "Container startup"), ("health", "API health"),
                           ("discovery", "Capabilities and OpenAPI contracts"),
+                          ("web", "Web index and compiled JS/CSS"),
                           ("ollama", "Ollama connectivity"), ("model", "Model identity"),
                           ("dependencies", "Runtime dependency consistency"),
                           ("invalid", "Invalid request rejected without admission")]

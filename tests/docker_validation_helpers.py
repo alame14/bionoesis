@@ -179,6 +179,11 @@ class FakeHTTP:
             value = {"info": {"version": "synthetic-version"}, "paths": {p: {} for p in (
                 "/api/v1/health", "/api/v1/capabilities", "/api/v1/query", "/api/v1/query/stream")}}
             value["paths"]["/api/v1/query/stream"] = {"post": {"responses": {"200": {"content": {"application/x-ndjson": {}}}}}}
+        elif path == "/":
+            return {**response, "content_type": "text/html", "raw": '<div id="root"></div>'
+                    '<script type="module" src="./assets/test.js"></script><link rel="stylesheet" href="./assets/test.css">'}
+        elif path in ("/assets/test.js", "/assets/test.css"):
+            return {**response, "content_type": "text/css" if path.endswith(".css") else "text/javascript", "raw": "/* test */"}
         elif body.get("question") == "":
             response["status"] = 422
             value = {"experiment_id": None, "error": {"code": "invalid_request"}}

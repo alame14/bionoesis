@@ -70,7 +70,8 @@ class HTTP:
                     pass
             connection.close()
 
-    def request(self, method, path, body=None, timeout=5, streaming=False, check=lambda: None, before_send=lambda: None):
+    def request(self, method, path, body=None, timeout=5, streaming=False, check=lambda: None, before_send=lambda: None,
+                static_text=False):
         check()
         deadline = time.monotonic() + timeout
         conn = (self.connection_factory or http.client.HTTPConnection)("127.0.0.1", self.port, timeout=min(5, timeout))
@@ -144,7 +145,9 @@ class HTTP:
                 raise http.client.IncompleteRead(bytes(raw), expected - len(raw))
             self.partial["complete"] = True  # HTTP framing, not JSON/schema validity.
             checks.require(not pending, "Unterminated NDJSON line")
-            body_value = checks.decode(raw.decode("utf-8")) if raw and (not streaming or response.status != 200) else None
+            body_value = None
+            if raw and not static_text and (not streaming or response.status != 200):
+                body_value = checks.decode(raw.decode("utf-8"))
             checkpoint()
             return {"status": response.status, "content_type": response.getheader("Content-Type", "").split(";")[0],
                     "body": body_value,
@@ -600,6 +603,9 @@ class Validation:
                 self.schema("capabilities", [capabilities["body"]])
                 checks.discovery(health, capabilities["body"], openapi["body"])
                 self.report["software_version"] = capabilities["body"]["software_version"]
+            with self.control("web", "Web index and compiled JS/CSS"):
+                assets = checks.web_distribution(lambda path: self.http.request(
+                    "GET", path, static_text=True, check=self.memory.check))
             model = self.args.model or capabilities["body"]["default_model"]
             checks.require(model in capabilities["body"]["allowed_models"], "Requested model is not administratively allowed")
             self.report["model_name"] = model
@@ -621,7 +627,7 @@ class Validation:
                 checks.require(admissions(before_logs) == admissions(after_logs), "Invalid request started work")
                 checks.require(before_cache == self.ops.probe(checks.STORAGE_PROBE), "Smoke mutated SQLite")
                 self.idle()
-            return {"health": health, "capabilities": capabilities["body"], "openapi": openapi["body"],
+            return {"health": health, "capabilities": capabilities["body"], "openapi": openapi["body"], "web_assets": assets,
                     "ollama_identity": identity, "invalid_request": rejected}
         if step == "e5":
             self.ensure_api()

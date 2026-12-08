@@ -4,6 +4,7 @@ import os
 from importlib.metadata import distributions
 from pathlib import Path
 import socket
+import shutil
 import subprocess
 import sys
 
@@ -30,6 +31,11 @@ def test_no_private_build_artifacts_or_models():
         ".git", ".env", "AGENTS.md", "opencode.json", "experiments", "sources", "_kenva"))
     assert not list(Path("/data/models").rglob("model.safetensors"))
     assert not list(Path("/data/cache").iterdir())
+    assert shutil.which("node") is None and shutil.which("npm") is None
+    assert not (root / "frontend/node_modules").exists()
+    assert (root / "frontend/dist/index.html").is_file()
+    assert list((root / "frontend/dist/assets").glob("*.js"))
+    assert list((root / "frontend/dist/assets").glob("*.css"))
 
 
 def test_cpu_dependency_imports_without_model_acquisition():

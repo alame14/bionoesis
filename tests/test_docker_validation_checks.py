@@ -91,3 +91,24 @@ def test_persistence_requires_nonempty_unchanged_integrity_and_new_container():
     after["sqlite"]["rows"][0]["payload_valid"] = False
     with pytest.raises(ValueError):
         checks.persistence(before, after)
+
+
+@pytest.mark.parametrize("asset,mime,body", [
+    ("./assets/test.js", "text/javascript", "export {}"),
+    ("//other/assets/test.js", "text/javascript", "export {}"),
+    ("./assets/../test.js", "text/javascript", "export {}"),
+    ("./assets/test.js", "text/html", "<html>"),
+    ("./assets/test.js", "text/javascript", "<html>"),
+])
+def test_web_assets_use_local_build_outputs(asset, mime, body):
+    def get(path):
+        if path == "/":
+            return {"status": 200, "content_type": "text/html", "raw": '<div id="root"></div>'
+                    f'<script type="module" src="{asset}"></script><link rel="stylesheet" href="./assets/test.css">'}
+        assert path in ("/assets/test.js", "/assets/test.css")
+        return {"status": 200, "content_type": mime if path.endswith(".js") else "text/css", "raw": body}
+    if asset == "./assets/test.js" and mime == "text/javascript" and body == "export {}":
+        assert len(checks.web_distribution(get)) == 2
+    else:
+        with pytest.raises(ValueError):
+            checks.web_distribution(get)

@@ -84,6 +84,12 @@ def test_close_delimited_json_completes_at_peer_eof(paired_http):
     assert client.fileno() == -1
 
 
+def test_web_probe_preserves_framing_without_json_decoding(paired_http):
+    http, *_ = paired_http(response(b"<html/>"))
+    assert http.request("GET", "/", static_text=True)["raw"] == "<html/>"
+    assert http.partial["complete"]
+
+
 @pytest.mark.parametrize("status", [200, 204])
 def test_empty_framed_response_is_not_a_premature_close(paired_http, status):
     http, peer, client, connections = paired_http(response(b"", close=True, status=status), eof=False)

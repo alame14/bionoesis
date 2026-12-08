@@ -4,6 +4,7 @@ import json
 import math
 import re
 from datetime import datetime
+from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -65,6 +66,47 @@ def discovery(health, capabilities, openapi):
         require(path in paths, "Missing public OpenAPI path")
     require("application/x-ndjson" in paths["/api/v1/query/stream"]["post"]["responses"]["200"]["content"],
             "Missing OpenAPI NDJSON contract")
+
+
+class WebIndex(HTMLParser):
+    """Only allow entry modules and styles inside the built assets directory."""
+
+    def __init__(self):
+        super().__init__()
+        self.assets = {}
+        self.root = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "div" and attrs.get("id") == "root":
+            self.root = True
+        if tag == "script" and attrs.get("type") == "module":
+            path, kind = attrs.get("src"), "js"
+        elif tag == "link" and attrs.get("rel") == "stylesheet":
+            path, kind = attrs.get("href"), "css"
+        else:
+            return
+        require(isinstance(path, str) and re.fullmatch(rf"\./assets/[A-Za-z0-9_-]+\.{kind}", path),
+                "Unexpected asset path in web index")
+        self.assets[path[1:]] = kind
+
+
+def web_distribution(get):
+    page = get("/")
+    require(page["status"] == 200 and page["content_type"] == "text/html", "Web index unavailable")
+    parser = WebIndex()
+    parser.feed(page["raw"])
+    parser.close()
+    require(parser.root and set(parser.assets.values()) == {"js", "css"}, "Incomplete web index")
+    require(len(parser.assets) <= 16, "Too many web entry assets")
+    files = []
+    for path, kind in parser.assets.items():
+        reply = get(path)
+        types = {"text/css"} if kind == "css" else {"text/javascript", "application/javascript"}
+        require(reply["status"] == 200 and reply["content_type"] in types and reply["raw"].strip()
+                and not reply["raw"].lstrip().startswith("<"), "Invalid compiled web asset")
+        files.append({"path": path, "content_type": reply["content_type"], "bytes": len(reply["raw"].encode())})
+    return files
 
 
 def result(envelope, request, streamed=False):

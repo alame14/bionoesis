@@ -81,7 +81,12 @@ def fingerprints(repo):
     repo = Path(repo)
     base = ["Dockerfile", ".dockerignore", "requirements.txt", "requirements-docker.lock"]
     runtime = base + [p.relative_to(repo).as_posix() for p in sorted((repo / "src").rglob("*.py"))]
+    runtime += ["frontend/" + name for name in (
+        "index.html", "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts")]
+    runtime += [p.relative_to(repo).as_posix() for p in (repo / "frontend/src").rglob("*")
+                if p.suffix in (".ts", ".tsx", ".css") and p.is_file()]
     tests = runtime + ["requirements-dev.txt", "requirements-docker-dev.lock", "pyproject.toml", "compose.yaml"]
+    tests += ["frontend/tests/fixtures/direct.json", "frontend/tests/fixtures/contract-cases.json"]
     tests += [p.relative_to(repo).as_posix() for folder in ("tests", "scripts")
               for p in sorted((repo / folder).rglob("*")) if p.is_file() and p.suffix in (".py", ".sh")]
     def collect(names):

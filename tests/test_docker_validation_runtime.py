@@ -338,9 +338,31 @@ def test_stable_image_tags_reused_and_nominal_images_untouched(workspace, monkey
     monkeypatch.setattr(ops, "inspect", lambda kind, tag: {"Id": tag.rsplit(":", 1)[1] + "-id"})
     ops.images(inputs, False, True, lambda: pytest.fail("No construction required"))
     assert not any("build" in call for call in calls)
-    assert all("bionoesis:0.1.3" not in call and "bionoesis-test:0.1.3" not in call for call in calls)
+    assert all("bionoesis:0.1.4" not in call and "bionoesis-test:0.1.4" not in call for call in calls)
     with pytest.raises(runtime.Incomplete, match="outdated"):
         ops.images({"runtime": {"source": "changed"}}, False, False, lambda: None)
+
+
+def test_web_inputs_invalidate_both_images_but_local_output_does_not(tmp_path):
+    repo = tmp_path
+    names = ("Dockerfile", ".dockerignore", "requirements.txt", "requirements-docker.lock",
+             "requirements-dev.txt", "requirements-docker-dev.lock", "pyproject.toml", "compose.yaml",
+             "frontend/index.html", "frontend/package.json", "frontend/package-lock.json", "frontend/tsconfig.json",
+             "frontend/vite.config.ts", "frontend/src/styles.css", "frontend/tests/fixtures/direct.json",
+             "frontend/tests/fixtures/contract-cases.json", "frontend/dist/index.html")
+    for name in names:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("before")
+    previous = runtime.fingerprints(repo)
+    (repo / "frontend/dist/index.html").write_text("ignored")
+    assert runtime.fingerprints(repo) == previous
+    for name in ("frontend/package-lock.json", "frontend/src/styles.css"):
+        (repo / name).write_text("after")
+        current = runtime.fingerprints(repo)
+        for role in ("runtime", "tests"):
+            assert current[role][name] != previous[role][name]
+        previous = current
 
 
 def test_foreign_image_tag_not_adopted(workspace):

@@ -192,6 +192,15 @@ identity, non-root runtime, loopback publication, mounts/protections, Docker/HTT
 health, capabilities and OpenAPI. Container-side `/api/tags` verifies the exact
 model name and immutable digest. `/api/ps` is residence metadata only.
 
+Starting with the web demonstrator, both profiles also request `/` and the
+JavaScript and CSS entry files named by that HTML page. The `smoke/web` control
+requires relative paths under `./assets/`, HTTP 200, the expected media types,
+and nonempty asset bodies. The smoke checkpoint records each path, media type
+and byte count. This checks delivery from the running image; it does not
+execute JavaScript or qualify browser interactions. Changes to web build inputs
+(including the npm lockfile) invalidate the runtime and test image fingerprints.
+Start a new run for the changed code, retaining the dedicated volumes.
+
 A malformed query must produce structured HTTP 422 with no experiment/admission
 or SQLite change. Health/capability/schema probes never generate, retrieve biology,
 prepare E5 or unload a model. Only the API is started.

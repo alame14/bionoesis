@@ -1,8 +1,14 @@
 """Check build-context boundaries without Docker or external access."""
 
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def stage(name):
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    return re.search(rf"^FROM \S+ AS {name}\n.*?(?=^FROM |\Z)", dockerfile, re.M | re.S)[0]
 
 
 def test_build_context_is_allowlisted():
@@ -16,7 +22,7 @@ def test_build_context_is_allowlisted():
 
 
 def test_runtime_is_nonroot_and_contains_no_models():
-    runtime = (ROOT / "Dockerfile").read_text().split("FROM runtime AS tests")[0]
+    runtime = stage("runtime")
     assert "@sha256:" in runtime
     assert "torch==2.15.0+cpu" in runtime
     assert "USER 10001:10001" in runtime
@@ -27,7 +33,7 @@ def test_runtime_is_nonroot_and_contains_no_models():
 
 
 def test_initial_cpu_install_uses_the_complete_lock():
-    runtime = (ROOT / "Dockerfile").read_text().split("FROM runtime AS tests")[0]
+    runtime = stage("runtime")
     initial_install = next(line for line in runtime.splitlines() if line.startswith("RUN "))
     assert "torch==2.15.0+cpu -c requirements-docker.lock" in initial_install
     assert "--index-url https://download.pytorch.org/whl/cpu" in initial_install
@@ -35,8 +41,7 @@ def test_initial_cpu_install_uses_the_complete_lock():
 
 
 def test_validation_tooling_only_in_test_image():
-    dockerfile = (ROOT / "Dockerfile").read_text()
-    runtime, tests = dockerfile.split("FROM runtime AS tests")
+    runtime, tests = stage("runtime"), stage("tests")
     assert "COPY scripts/" not in runtime
     assert "COPY scripts/ ./scripts/" in tests
     allowed = (ROOT / ".dockerignore").read_text().splitlines()
@@ -46,7 +51,23 @@ def test_validation_tooling_only_in_test_image():
 
 def test_nominal_compose_defaults_preserved_with_validation_parameters():
     compose = (ROOT / "compose.yaml").read_text()
-    assert compose.count('${BIONOESIS_RUNTIME_IMAGE:-bionoesis:0.1.3}') == 2
-    assert '${BIONOESIS_TEST_IMAGE:-bionoesis-test:0.1.3}' in compose
+    assert compose.count('${BIONOESIS_RUNTIME_IMAGE:-bionoesis:0.1.4}') == 2
+    assert '${BIONOESIS_TEST_IMAGE:-bionoesis-test:0.1.4}' in compose
     assert '"127.0.0.1:8000:8000"' in compose
     assert "io.bionoesis.validation.owner:" in compose
+
+
+def test_web_inputs_and_build_products_are_isolated():
+    web, runtime = stage("web"), stage("runtime")
+    assert re.fullmatch(r"FROM node:26\.\d+\.\d+-bookworm-slim@sha256:[0-9a-f]{64} AS web", web.splitlines()[0])
+    assert "npm ci " in web and "RUN npm run build" in web
+    assert "COPY --from=web /web/dist/ ./frontend/dist/" in runtime
+    assert "node_modules" not in runtime and "npm" not in runtime
+    rules = (ROOT / ".dockerignore").read_text().splitlines()
+    assert "!frontend/package-lock.json" in rules
+    assert {rule for rule in rules if rule.startswith("!frontend")} == {
+        "!frontend/package.json", "!frontend/package-lock.json", "!frontend/index.html",
+        "!frontend/tsconfig.json", "!frontend/vite.config.ts", "!frontend/src/**/*.ts",
+        "!frontend/src/**/*.tsx", "!frontend/src/**/*.css", "!frontend/tests/fixtures/direct.json",
+        "!frontend/tests/fixtures/contract-cases.json",
+    }
