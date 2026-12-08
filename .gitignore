@@ -15,6 +15,13 @@ env/
 .coverage
 htmlcov/
 
+# Frontend dependencies, private configuration and generated output
+/frontend/node_modules/
+/frontend/coverage/
+/frontend/.vite/
+/frontend/.npmrc
+/frontend/*.tsbuildinfo
+
 # Development tools
 .vscode/
 .idea/
