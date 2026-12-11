@@ -6,9 +6,11 @@ function invalid(message: string) { return new DeliveryFailure("invalid_stream",
 export async function* readExperiment(body: ReadableStream<Uint8Array>, request: QueryRequest): AsyncGenerator<StreamEvent> {
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  let pending: Uint8Array[] = [];
-  let pendingLength = 0;
-  let id: string | undefined, sequence = 0, answer = "";
+  function decode(bytes?: Uint8Array, stream = false) {
+    try { return decoder.decode(bytes, { stream }); }
+    catch { throw invalid("Invalid UTF-8 in experiment stream."); }
+  }
+  let pending = "", id: string | undefined, sequence = 0, answer = "";
   let terminal: StreamEvent | undefined;
   let eof = false;
   try {
@@ -19,23 +21,10 @@ export async function* readExperiment(body: ReadableStream<Uint8Array>, request:
       let start = 0;
       let end: number;
       while ((end = value.indexOf(0x0a, start)) >= 0) {
-        let record = value.subarray(start, end);
+        // Finish each record before decoding bytes that belong to later records.
+        let line = pending + decode(value.subarray(start, end));
+        pending = "";
         start = end + 1;
-        if (pendingLength) {
-          const joined = new Uint8Array(pendingLength + record.length);
-          let offset = 0;
-          for (const part of pending) {
-            joined.set(part, offset);
-            offset += part.length;
-          }
-          joined.set(record, offset);
-          record = joined;
-          pending = [];
-          pendingLength = 0;
-        }
-        let line: string;
-        try { line = decoder.decode(record); }
-        catch { throw invalid("Invalid UTF-8 in experiment stream."); }
         // A BOM is tolerated only at the start of the stream, as before.
         if (sequence === 0) line = line.replace(/^\uFEFF/, "");
         let event: StreamEvent;
@@ -63,11 +52,12 @@ export async function* readExperiment(body: ReadableStream<Uint8Array>, request:
         } else yield event;
       }
       if (start < value.length) {
-        pending.push(value.subarray(start));
-        pendingLength += value.length - start;
+        // Validate available bytes now; a split Unicode character can finish in the next block.
+        pending += decode(value.subarray(start), true);
       }
     }
-    if (pendingLength) throw invalid("Truncated NDJSON record.");
+    pending += decode();
+    if (pending.length) throw invalid("Truncated NDJSON record.");
     if (!terminal) throw new DeliveryFailure("missing_terminal", "Experiment stream ended without a terminal event.");
     yield terminal;
   } finally {

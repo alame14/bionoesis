@@ -135,18 +135,29 @@ test.each([
     hasPrefix ? `bionoesis-diagnostic-${fixture.experiment_id}.json` : "bionoesis-diagnostic.json");
 });
 
-test("preserves the same validated diagnostic prefix and Unicode fragments for any network split", async () => {
+test.each([
+  { ending: "invalid line", suffix: [0xc3, 0x28, 0x0a] },
+  { ending: "invalid byte on an open stream", suffix: [0xff] },
+  { ending: "incomplete UTF-8 at EOF", suffix: [0xf0, 0x9f] },
+])("preserves the same diagnostic prefix for any network split: $ending", async ({ ending, suffix }) => {
   const first = chunk.data.text;
   const second = "\n 日本語 e\u0301 🧪  ";
   const records = [started, progress(2, "generation_call", "started"), chunk,
     { ...chunk, sequence: 4, data: { text: second } }];
   const prefix = new TextEncoder().encode(records.map(event => JSON.stringify(event) + "\n").join(""));
-  const octets = new Uint8Array([...prefix, 0xc3, 0x28, 0x0a]);
+  const octets = new Uint8Array([...prefix, ...suffix]);
 
   async function observe(blocks: Uint8Array[]) {
     const feed = provider();
     const view = await launch();
-    await act(async () => { feed.emitBytes(...blocks); feed.close(); });
+    await act(async () => {
+      feed.emitBytes(...blocks);
+      if (ending === "invalid line") feed.close();
+    });
+    if (ending === "incomplete UTF-8 at EOF") {
+      expect(screen.getByText("Running", { exact: true })).toBeVisible();
+      await act(async () => feed.close());
+    }
     expect(await screen.findByText("Interrupted", { exact: true })).toBeVisible();
     const { exported } = await downloadDiagnostic();
     view.unmount();
