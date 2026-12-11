@@ -62,7 +62,7 @@ const diagnosticEvent = z.discriminatedUnion("type", [
   z.strictObject({ ...eventBase, type: z.literal("progress"),
     stage: z.string().refine(knownStage).nullable(), state: z.enum(["started", "finished"]),
     outcome: z.enum(["returned", "error_or_interruption"]).nullish(), duration_seconds: seconds.nullish() }),
-  z.strictObject({ ...eventBase, type: z.literal("chunk") }),
+  z.strictObject({ ...eventBase, type: z.literal("chunk"), text: z.string().min(1) }),
   z.strictObject({ ...eventBase, type: z.literal("error") }),
 ]);
 const diagnostic = z.strictObject({
@@ -98,7 +98,8 @@ const diagnostic = z.strictObject({
   if (rejected && (server.http_status === null || Math.floor(server.http_status / 100) === 2 || events.length > 0)) return false;
   if (events.some((event, index) => event.sequence !== index + 1
       || (event.type === "started" && index !== 0) || (event.type === "error" && index !== events.length - 1))) return false;
-  if (Boolean(partial_answer) !== events.some(event => event.type === "chunk")) return false;
+  const receivedText = events.flatMap(event => event.type === "chunk" ? [event.text] : []).join("");
+  if ((partial_answer?.text ?? "") !== receivedText) return false;
   const progress = events.flatMap(event => event.type === "progress" && event.stage !== null ? [{
     data: { ...event, stage: event.stage },
   }] : []);
@@ -117,7 +118,7 @@ export function buildDiagnostic(state: State) {
     ...progress.map(({ sequence, timestamp, data }) => ({ type: "progress" as const, sequence, timestamp,
       state: data.state, outcome: data.outcome, duration_seconds: data.duration_seconds,
       stage: knownStage(data.stage) ? data.stage : null })),
-    ...chunks.map(({ sequence, timestamp }) => ({ type: "chunk" as const, sequence, timestamp })),
+    ...chunks.map(chunk => ({ type: "chunk" as const, ...chunk })),
     ...(serverError ? [{ type: "error" as const, sequence: serverError.sequence, timestamp: serverError.timestamp }] : []),
   ];
   events.sort((left, right) => left.sequence - right.sequence);

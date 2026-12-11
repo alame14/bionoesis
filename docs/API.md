@@ -92,11 +92,17 @@ DEBUG can record functional source parameters. `experiments/` and `*.log` are
 Git-ignored. Keep captured logs private regardless of location.
 
 To investigate traffic or library warnings, an operator can capture the entire
-server terminal separately (Bash example; choose a fresh filename):
+server terminal separately (Bash example; a fresh private file is created each time):
 
 ```bash
-mkdir -p experiments/logs
-(umask 077; set -o pipefail; python src/server.py 2>&1 | tee experiments/logs/server-console.log)
+(
+  umask 077
+  set -o pipefail
+  mkdir -p experiments/logs || exit 1
+  log=$(mktemp experiments/logs/server-console.XXXXXX) || exit 1
+  echo "Capturing server console in $log"
+  python src/server.py 2>&1 | tee "$log"
+)
 ```
 
 This includes Uvicorn access records and warnings, which can contain local paths
@@ -236,8 +242,10 @@ incomplete submission or stream. It is built in the browser in the separate
   before streaming is distinct from an error event inside an HTTP 200 response.
 - `events`: the validated event prefix in sequence order, with server UTC
   timestamps; progress durations retain their inclusive meaning. An unknown
-  stage is represented by `null`. Chunk entries mark observed fragments;
-  `partial_answer` contains the exact concatenated text, or `null` without text.
+  stage is represented by `null`. Each chunk entry contains the exact `text`
+  received in that fragment. `partial_answer.text` equals their concatenation
+  in sequence order, with spaces, line breaks and Unicode preserved;
+  `partial_answer` is `null` without text.
 - `phases`: the last observed states for preparation, knowledge retrieval,
   semantic processing, context construction and generation, in that order.
 

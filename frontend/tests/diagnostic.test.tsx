@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import App from "../src/App";
+import type { Diagnostic } from "../src/experiment/diagnostic";
 import fixture from "./fixtures/direct.json";
 
 const caps = {
@@ -42,6 +43,9 @@ function provider(rejectHttp = false) {
     emit(...events: unknown[]) {
       for (const event of events) stream.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
     },
+    emitBytes(...blocks: Uint8Array[]) {
+      for (const block of blocks) stream.enqueue(block);
+    },
     close: () => stream.close(),
     drop: () => stream.error(new Error(sentinel)),
     posted: () => fetch.mock.calls.find(([path]) => path === "/api/v1/query/stream")?.[1]?.body,
@@ -54,10 +58,27 @@ afterEach(() => {
 });
 
 async function launch() {
-  render(<App />);
+  const view = render(<App />);
   const run = await screen.findByRole("button", { name: "Run experiment" });
   await waitFor(() => expect(run).toBeEnabled());
   fireEvent.click(run);
+  return view;
+}
+
+async function downloadDiagnostic() {
+  const capture = vi.fn(() => "blob:diagnostic");
+  Object.defineProperties(URL, { createObjectURL: { configurable: true, value: capture },
+    revokeObjectURL: { configurable: true, value: vi.fn() } });
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  fireEvent.click(screen.getByRole("button", { name: "Download diagnostic JSON" }));
+  const blob = (capture.mock.calls as unknown as [Blob][])[0][0];
+  const reader = new FileReader();
+  const text = new Promise<string>(resolve => { reader.onload = () => resolve(String(reader.result)); });
+  reader.readAsText(blob);
+  const contents = await text;
+  const link = clicked.mock.instances.at(-1);
+  clicked.mockRestore();
+  return { contents, exported: JSON.parse(contents) as Diagnostic, link };
 }
 
 test.each([
@@ -84,20 +105,15 @@ test.each([
   expect(badge).toHaveClass(`pill-${status === "Failed" ? "error" : status === "Cancelled locally" ? "cancelled" : "interrupted"}`);
   expect(screen.getByText(hasPrefix ? "The answer shown is partial and provisional." : "No final answer was received.")).toBeVisible();
   expect(screen.getByText("Client elapsed time")).toBeVisible();
+  if (hasPrefix) {
+    fireEvent.click(screen.getByText(/^Execution details/));
+    expect(screen.getByText("Unrecognized step")).toBeVisible();
+  }
+  expect(document.body).not.toHaveTextContent(sentinel);
   fireEvent.change(screen.getByLabelText("Question"), { target: { value: "New draft" } });
 
-  const capture = vi.fn(() => "blob:diagnostic");
-  Object.defineProperties(URL, { createObjectURL: { configurable: true, value: capture },
-    revokeObjectURL: { configurable: true, value: vi.fn() } });
-  const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  fireEvent.click(screen.getByRole("button", { name: "Download diagnostic JSON" }));
-  const blob = (capture.mock.calls as unknown as [Blob][])[0][0];
-  const reader = new FileReader();
-  const text = new Promise<string>(resolve => { reader.onload = () => resolve(String(reader.result)); });
-  reader.readAsText(blob);
-  const contents = await text;
+  const { contents, exported, link } = await downloadDiagnostic();
   expect(contents).not.toContain(sentinel);
-  const exported = JSON.parse(contents);
   expect(exported).toMatchObject({
     format: "bionoesis.web-diagnostic", format_version: "1.0", submitted_request: JSON.parse(String(feed.posted())),
     client: { reason, origin: reason === "server_error" || reason === "http_rejected" ? "server" : "client" },
@@ -115,8 +131,42 @@ test.each([
       details: [{ kind: "value_error", location: ["body", "<unknown>"] }],
     } });
   }
-  expect(clicked.mock.instances[0]).toHaveAttribute("download",
+  expect(link).toHaveAttribute("download",
     hasPrefix ? `bionoesis-diagnostic-${fixture.experiment_id}.json` : "bionoesis-diagnostic.json");
+});
+
+test("preserves the same validated diagnostic prefix and Unicode fragments for any network split", async () => {
+  const first = chunk.data.text;
+  const second = "\n 日本語 e\u0301 🧪  ";
+  const records = [started, progress(2, "generation_call", "started"), chunk,
+    { ...chunk, sequence: 4, data: { text: second } }];
+  const prefix = new TextEncoder().encode(records.map(event => JSON.stringify(event) + "\n").join(""));
+  const octets = new Uint8Array([...prefix, 0xc3, 0x28, 0x0a]);
+
+  async function observe(blocks: Uint8Array[]) {
+    const feed = provider();
+    const view = await launch();
+    await act(async () => { feed.emitBytes(...blocks); feed.close(); });
+    expect(await screen.findByText("Interrupted", { exact: true })).toBeVisible();
+    const { exported } = await downloadDiagnostic();
+    view.unmount();
+    const { client, ...diagnostic } = exported;
+    // The browser's two observations have different local clock measurements.
+    return { ...diagnostic, reason: client.reason, origin: client.origin };
+  }
+
+  const single = await observe([octets]);
+  const fragmented = await observe(Array.from(octets, byte => Uint8Array.of(byte)));
+  expect(single).toEqual(fragmented);
+  expect(single).toMatchObject({
+    reason: "invalid_stream", origin: "client",
+    server: { experiment_id: fixture.experiment_id, terminal: null },
+    partial_answer: { partial: true, text: first + second },
+  });
+  expect(single.events.map(event => event.type)).toEqual(["started", "progress", "chunk", "chunk"]);
+  expect(single.events.slice(2)).toMatchObject([
+    { sequence: 3, text: first }, { sequence: 4, text: second },
+  ]);
 });
 
 test("keeps retrieval active through a timed out attempt, an observed recovery, and a repeated substep", async () => {

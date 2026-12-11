@@ -176,15 +176,15 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
                     except (ValueError, TypeError, KeyError, AttributeError, IndexError, ParseError):
                         record["cache_lookup"] = "invalid"
                         cache.reject_read(namespace, descriptor)
-                        raise error from None
-                    record.update(data_origin="cache_stale", fetched_at=entry.created_at,
-                                  age_seconds=entry.age_seconds, stale=True, outcome="success",
-                                  content_sha256=hashlib.sha256(entry.payload).hexdigest())
-                    metrics.degrade("stale_cache", source, record["operation_id"], "temporary_source_failure",
-                                    entry.created_at, entry.age_seconds)
-                    logger.warning("event=stale_cache source=%s age_seconds=%.3f operation_id=%s",
-                                   source, entry.age_seconds, record["operation_id"])
-                    return value, record
+                    else:
+                        record.update(data_origin="cache_stale", fetched_at=entry.created_at,
+                                      age_seconds=entry.age_seconds, stale=True, outcome="success",
+                                      content_sha256=hashlib.sha256(entry.payload).hexdigest())
+                        metrics.degrade("stale_cache", source, record["operation_id"], "temporary_source_failure",
+                                        entry.created_at, entry.age_seconds)
+                        logger.warning("event=stale_cache source=%s age_seconds=%.3f operation_id=%s",
+                                       source, entry.age_seconds, record["operation_id"])
+                        return value, record
                 if (source == "Europe PMC" and operation == "full_text" and xml and temporary
                         and len(metrics.external_requests) > before
                         and metrics.external_requests[-1]["retry_decision"] == "exhausted"):

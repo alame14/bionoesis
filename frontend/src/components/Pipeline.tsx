@@ -1,5 +1,5 @@
 import type { Mode } from "../contracts";
-import { summarizePhases, type Progress } from "../experiment/phases";
+import { knownStage, summarizePhases, type Progress } from "../experiment/phases";
 import { phases } from "./Workspace";
 
 export function Pipeline({ progress, mode, ended }: {
@@ -15,7 +15,7 @@ export function Pipeline({ progress, mode, ended }: {
     <div key={name}>{name}<small>{labels[states[i]]}</small></div>)}</div>
     <details><summary>Execution details · {progress.length} events</summary>
       {progress.length ? <ol>{progress.map(({ sequence, data }) =>
-        <li key={sequence}><code>{data.stage}</code> · {data.state} {data.outcome}
+        <li key={sequence}><code>{knownStage(data.stage) ? data.stage : "Unrecognized step"}</code> · {data.state} {data.outcome}
           {data.duration_seconds != null && ` · ${data.duration_seconds} s (inclusive)`}</li>)}</ol> : "No events received."}
     </details></section>;
 }

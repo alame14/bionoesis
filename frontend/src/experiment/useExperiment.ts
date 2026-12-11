@@ -17,7 +17,7 @@ export interface State {
   status: Status; request?: QueryRequest; result?: QueryResult; started?: Started;
   submittedAt?: string; end?: End & Timing;
   text: string; progress: Progress[];
-  chunks: Pick<Extract<StreamEvent, { type: "chunk" }>, "sequence" | "timestamp">[];
+  chunks: { sequence: number; timestamp: string; text: string }[];
 }
 const initial: State = { status: "Idle", text: "", progress: [], chunks: [] };
 type Action = { request: QueryRequest; submittedAt: string }
@@ -36,7 +36,7 @@ function reduce(state: State, action: Action): State {
     case "started": return { ...state, status: "Running", started: event };
     case "progress": return { ...state, progress: [...state.progress, event] };
     case "chunk": return { ...state, text: state.text + event.data.text,
-      chunks: [...state.chunks, { sequence: event.sequence, timestamp: event.timestamp }] };
+      chunks: [...state.chunks, { sequence: event.sequence, timestamp: event.timestamp, text: event.data.text }] };
     case "completed": return { ...state, result: event.data.result,
       status: event.data.result.status === "completed" ? "Completed" : "No evidence" };
   }

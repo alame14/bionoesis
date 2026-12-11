@@ -44,12 +44,15 @@ class ServerSettings:
         if self.cache.refresh and not self.cache.enabled:
             raise ValueError("Cache refresh requires enabled storage")
         if self.log_file is not None:
-            target = Path(self.log_file).resolve()
+            path = Path(self.log_file)
+            # Normalize parents without following a final symlink past exclusive opening.
+            target = path.parent.resolve() / path.name
             database = self.cache.path.resolve() / DATABASE_NAME
             for suffix in ("", "-journal", "-wal", "-shm"):
                 reserved = database.with_name(database.name + suffix)
                 if target.is_relative_to(reserved) or target.is_relative_to(reserved.resolve()):
                     raise ValueError("Log destination must not target the cache database or its sidecars")
+            object.__setattr__(self, "log_file", target)
         if type(self.stream_buffer_size) is not int or self.stream_buffer_size <= 0:
             raise ValueError("Stream buffer size must be a positive integer")
         if self.log_level not in ("DEBUG", "INFO", "WARNING", "ERROR"):

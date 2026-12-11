@@ -79,7 +79,6 @@ def create_app(settings: ServerSettings | None = None):
         path = settings.log_file
         try:
             if path is not None:
-                path = Path(path).absolute()
                 path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         except OSError:
             raise RuntimeError("Cannot create the requested server log directory.") from None

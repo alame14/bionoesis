@@ -5,20 +5,39 @@ function invalid(message: string) { return new DeliveryFailure("invalid_stream",
 
 export async function* readExperiment(body: ReadableStream<Uint8Array>, request: QueryRequest): AsyncGenerator<StreamEvent> {
   const reader = body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let pending = "", id: string | undefined, sequence = 0, answer = "";
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  let pending: Uint8Array[] = [];
+  let pendingLength = 0;
+  let id: string | undefined, sequence = 0, answer = "";
   let terminal: StreamEvent | undefined;
   let eof = false;
   try {
     while (!eof) {
       const { value, done } = await reader.read();
       eof = done;
-      try { pending += decoder.decode(value, { stream: !done }); }
-      catch { throw invalid("Invalid UTF-8 in experiment stream."); }
+      if (done) break;
+      let start = 0;
       let end: number;
-      while ((end = pending.indexOf("\n")) >= 0) {
-        const line = pending.slice(0, end);
-        pending = pending.slice(end + 1);
+      while ((end = value.indexOf(0x0a, start)) >= 0) {
+        let record = value.subarray(start, end);
+        start = end + 1;
+        if (pendingLength) {
+          const joined = new Uint8Array(pendingLength + record.length);
+          let offset = 0;
+          for (const part of pending) {
+            joined.set(part, offset);
+            offset += part.length;
+          }
+          joined.set(record, offset);
+          record = joined;
+          pending = [];
+          pendingLength = 0;
+        }
+        let line: string;
+        try { line = decoder.decode(record); }
+        catch { throw invalid("Invalid UTF-8 in experiment stream."); }
+        // A BOM is tolerated only at the start of the stream, as before.
+        if (sequence === 0) line = line.replace(/^\uFEFF/, "");
         let event: StreamEvent;
         try {
           event = streamEvent.parse(JSON.parse(line));
@@ -43,8 +62,12 @@ export async function* readExperiment(body: ReadableStream<Uint8Array>, request:
           terminal = event;
         } else yield event;
       }
+      if (start < value.length) {
+        pending.push(value.subarray(start));
+        pendingLength += value.length - start;
+      }
     }
-    if (pending.length) throw invalid("Truncated NDJSON record.");
+    if (pendingLength) throw invalid("Truncated NDJSON record.");
     if (!terminal) throw new DeliveryFailure("missing_terminal", "Experiment stream ended without a terminal event.");
     yield terminal;
   } finally {

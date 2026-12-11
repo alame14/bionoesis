@@ -3,6 +3,7 @@
 from unittest.mock import Mock
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import pytest
 import requests
 
@@ -152,6 +153,37 @@ def test_cached_full_text_precedes_abstract_only_when_stale_permitted(tmp_path, 
         assert metrics.degradations[-1]["kind"] == ("full_text_fallback" if refresh else "stale_cache")
         assert cache.connection.execute("SELECT created_at FROM entries WHERE namespace=?",
                                         ("europe_pmc_full_text",)).fetchone() == (old,)
+    finally:
+        cache.close()
+
+
+def test_unusable_stale_full_text_preserves_exhausted_retry_fallback(tmp_path, monkeypatch):
+    xml = Mock(status_code=200, content=b"<article><body>Cached full evidence.</body></article>")
+    monkeypatch.setattr(europe_pmc.requests, "get", Mock(side_effect=[search([record()]), xml]))
+    monkeypatch.setattr(source_client.time, "sleep", Mock())
+    cache = LocalCache(CacheConfig(tmp_path, allow_stale=True))
+    try:
+        europe_pmc.retrieve_documents("ANXA2", "role", cache=cache)
+        payload = b"<article><front/></article>"
+        old = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+        stored = (payload, sha256(payload).hexdigest(), old)
+        with cache.connection:
+            cache.connection.execute("UPDATE entries SET payload=?, digest=?, created_at=? WHERE namespace=?",
+                                     (*stored, "europe_pmc_full_text"))
+        get = Mock(side_effect=[requests.ReadTimeout() for _ in range(3)])
+        monkeypatch.setattr(europe_pmc.requests, "get", get)
+        metrics = RunMetrics()
+        cache.metrics = metrics
+        docs = europe_pmc.retrieve_documents("ANXA2", "role", cache=cache, metrics=metrics)
+        assert get.call_count == 3
+        assert docs[0].text == "Abstract evidence."
+        assert docs[0].content_selection["reason"] == "transient_retries_exhausted"
+        assert [item["data_origin"] for item in docs[0].provenance] == ["cache_fresh", None]
+        assert metrics.retrieval_operations[-1]["cache_lookup"] == "invalid"
+        assert metrics.cache_operations[-1]["outcome"] == "invalid"
+        assert [item["kind"] for item in metrics.degradations] == ["full_text_fallback"]
+        assert cache.connection.execute("SELECT payload,digest,created_at FROM entries WHERE namespace=?",
+                                        ("europe_pmc_full_text",)).fetchone() == stored
     finally:
         cache.close()
 

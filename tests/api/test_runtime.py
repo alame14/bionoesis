@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from api.app import create_app
 from api.runner import ServerClosing
 from asgi_helpers import ASGIConnection
+from cache import CacheConfig
 from execution import ExecutionCancelled
 from settings import ServerSettings
 
@@ -76,7 +77,7 @@ def test_launcher_log_destinations_and_priority(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("BIONOESIS_LOG_FILE", "env/nested/server.log")
     server.main([])
     app = run.call_args.args[0]()
-    assert app.state.settings.log_file == Path("env/nested/server.log")
+    assert app.state.settings.log_file == tmp_path / "env/nested/server.log"
     with TestClient(app):
         assert (tmp_path / "env/nested/server.log").is_file()
     monkeypatch.setenv("BIONOESIS_LOG_FILE", "")
@@ -92,7 +93,7 @@ def test_launcher_log_destinations_and_priority(monkeypatch, tmp_path, capsys):
         server.main(["--log-file=auto"])
         app = run.call_args.args[0]()
         path = app.state.settings.log_file
-        assert path.parent == Path("experiments/logs")
+        assert path.parent == tmp_path / "experiments/logs"
         assert path.match("server-*T*.??????Z-*.log")
         with TestClient(app):
             assert path.is_file()
@@ -174,12 +175,31 @@ def test_lifespan_drains_worker_before_closing_handlers(monkeypatch, tmp_path, s
     asyncio.run(check())
 
 
-def test_existing_server_log_is_never_overwritten(tmp_path):
+@pytest.mark.parametrize("symlink", [False, True])
+def test_existing_server_log_is_never_overwritten(tmp_path, symlink):
     path = tmp_path / "server.log"
-    path.write_text("original", encoding="utf-8")
+    target = tmp_path / "missing.log"
+    if symlink:
+        path.symlink_to(target)
+    else:
+        path.write_text("original", encoding="utf-8")
     logger = logging.getLogger("bionoesis")
     handlers = list(logger.handlers)
     with pytest.raises(RuntimeError, match="already exists"):
         with TestClient(create_app(ServerSettings(log_file=path))):
             pytest.fail("Startup must fail before serving requests")
-    assert path.read_text() == "original" and logger.handlers == handlers
+    if symlink:
+        assert path.is_symlink() and not target.exists()
+    else:
+        assert path.read_text() == "original"
+    assert logger.handlers == handlers
+
+
+def test_server_log_normalizes_parent_before_creating_directories(tmp_path):
+    cache_dir = tmp_path / "absent-cache"
+    database = cache_dir / "cache.sqlite3"
+    settings = ServerSettings(cache=CacheConfig(cache_dir), log_file=database / "../logs/server.log")
+    assert not cache_dir.exists()
+    with TestClient(create_app(settings)):
+        assert (cache_dir / "logs/server.log").is_file()
+        assert not database.exists()
