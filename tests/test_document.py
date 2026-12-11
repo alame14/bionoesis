@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import document
 import europe_pmc
+import source_client
 from retrieval import Passage, chunk_text, semantic_search
 
 
@@ -88,7 +89,7 @@ def test_document_timeout_retries_once_then_succeeds(monkeypatch, caplog):
     get = Mock(side_effect=[europe_pmc.requests.Timeout(), Mock()])
     sleep = Mock()
     monkeypatch.setattr(europe_pmc.requests, "get", get)
-    monkeypatch.setattr(europe_pmc.time, "sleep", sleep)
+    monkeypatch.setattr(source_client.time, "sleep", sleep)
     europe_pmc.request_document("url", timeout=90)
     assert get.call_count == 2
     sleep.assert_called_once_with(1)
@@ -101,7 +102,7 @@ def test_document_timeout_retries_once_then_succeeds(monkeypatch, caplog):
 def test_document_network_failure_is_explicit(monkeypatch):
     get = Mock(side_effect=europe_pmc.requests.ConnectionError("connection lost"))
     monkeypatch.setattr(europe_pmc.requests, "get", get)
-    monkeypatch.setattr(europe_pmc.time, "sleep", Mock())
+    monkeypatch.setattr(source_client.time, "sleep", Mock())
     with pytest.raises(europe_pmc.requests.ConnectionError):
         europe_pmc.request_document("url", timeout=60)
     assert get.call_count == 3

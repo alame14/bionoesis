@@ -1,5 +1,7 @@
-import { type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { QueryRequest, QueryResult } from "../contracts";
+import { buildDiagnostic } from "../experiment/diagnostic";
+import type { State } from "../experiment/useExperiment";
 import { Inspector, metricLabels, type Tab } from "./Workspace";
 
 function SourceLink({ url, children }: { url: string; children: ReactNode }) {
@@ -7,7 +9,7 @@ function SourceLink({ url, children }: { url: string; children: ReactNode }) {
   try { link = new URL(url); } catch { return <span>{children} (link unavailable)</span>; }
   if (!["http:", "https:"].includes(link.protocol) || link.username || link.password)
     return <span>{children} (link unavailable)</span>;
-  return <a href={link.href} rel="noreferrer" target="_blank">{children} ↗</a>;
+  return <a href={link.href} rel="noopener noreferrer" target="_blank">{children} ↗</a>;
 }
 
 export function Overview({ request, result, draft }: { request?: QueryRequest; result?: QueryResult; draft: QueryRequest }) {
@@ -19,7 +21,9 @@ export function Overview({ request, result, draft }: { request?: QueryRequest; r
       {" · "}<SourceLink url={resolved.url}>UniProt</SourceLink></>}</div>;
 }
 
-export function Notices({ result, failure, interrupted }: { result?: QueryResult; failure?: string; interrupted: boolean }) {
+export function Notices({ result, failure, interrupted, hasPartialText = false }: {
+  result?: QueryResult; failure?: string; interrupted: boolean; hasPartialText?: boolean;
+}) {
   const notes: string[] = [];
   if (result?.mode === "direct") notes.push("Direct mode uses the language model without external evidence.");
   if (result?.status === "no_evidence") notes.push("No evidence was selected. No answer was generated.");
@@ -28,12 +32,12 @@ export function Notices({ result, failure, interrupted }: { result?: QueryResult
     const description = { token_limit: "Generation token limit reached", empty_answer: "Generation returned an empty answer" }[warning.code];
     notes.push(`${description ?? warning.code}${warning.source ? ` · ${warning.source}` : ""}`);
   }
-  if (interrupted) notes.push("Experiment did not complete. Any received text is provisional.");
+  if (interrupted) notes.push(hasPartialText ? "The answer shown is partial and provisional." : "No final answer was received.");
   return <>{failure && <div role="alert" className="card error">{failure}</div>}
     {notes.length > 0 && <aside className="card notice" aria-label="Experiment notes">{notes.map((note,i) => <p key={i}>{note}</p>)}</aside>}</>;
 }
 
-export function SummaryMetrics({ result }: { result?: QueryResult }) {
+export function SummaryMetrics({ result, clientElapsed }: { result?: QueryResult; clientElapsed?: number }) {
   const generation = result?.metrics.generation;
   const seconds = (value: number | null | undefined) => value == null ? "Unavailable" : `${value} s`;
   const values = result ? [seconds(result.metrics.pipeline_duration_seconds),
@@ -43,7 +47,9 @@ export function SummaryMetrics({ result }: { result?: QueryResult }) {
   const explanations = ["Excludes preflight", "From the Ollama client, not browser latency", "Ollama output evaluation count",
     "Selected annotations", "Selected passages"];
   return <dl className="card stats">{metricLabels.map((label, i) => <div key={label} title={explanations[i]}>
-    <dt>{label}</dt><dd>{values[i] ?? "—"}</dd></div>)}</dl>;
+    <dt>{label}</dt><dd>{values[i] ?? "—"}</dd></div>)}{clientElapsed != null &&
+      <div title="Browser submission to locally observed end"><dt>Client elapsed time</dt><dd>{clientElapsed.toFixed(2)} s</dd></div>}
+  </dl>;
 }
 
 function Details({ label, data }: { label: string; data: unknown }) {
@@ -100,14 +106,30 @@ function panel(tab: Tab, result: QueryResult) {
     case "Metrics": return <MetricDetails result={result} />;
   }
 }
-function download(result: QueryResult) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }));
+function download(data: unknown, filename: string) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `bionoesis-${result.experiment_id}.json`;
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
-export function ResultInspector({ result }: { result?: QueryResult }) {
-  return result ? <Inspector download={() => download(result)}>{tab => panel(tab, result)}</Inspector> : <Inspector />;
+export function ResultInspector({ result, state }: { result?: QueryResult; state?: State }) {
+  const [failedExport, setFailedExport] = useState<State["end"]>();
+  if (result) return <Inspector download={() => download(result, `bionoesis-${result.experiment_id}.json`)}>
+    {tab => panel(tab, result)}
+  </Inspector>;
+  if (!state?.end) return <Inspector />;
+  function exportDiagnostic() {
+    try {
+      const data = state && buildDiagnostic(state);
+      if (!data) return;
+      const id = data.server.experiment_id;
+      download(data, `bionoesis-diagnostic${id ? `-${id}` : ""}.json`);
+      setFailedExport(undefined);
+    } catch { setFailedExport(state?.end); }
+  }
+  return <><Inspector diagnostic download={exportDiagnostic} />
+    {failedExport === state.end && <p role="alert">Could not prepare a valid diagnostic export.</p>}
+  </>;
 }

@@ -50,5 +50,5 @@ def configure_encoder(encoder, identity):
     encoder.default_prompt_name = None
     encoder.truncate_dim = None
     # Vector-dimension rejection tests deliberately return a different encode size.
-    encoder.get_sentence_embedding_dimension.return_value = identity["_dimension"]
+    encoder.get_embedding_dimension.return_value = identity["_dimension"]
     return encoder

@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { queryResult, type Mode } from "../src/contracts";
 import { Notices, Overview, ResultInspector, SummaryMetrics } from "../src/components/Results";
+import { Header } from "../src/components/Workspace";
 import { initial } from "../src/components/ExperimentForm";
 import direct from "./fixtures/direct.json";
 import cases from "./fixtures/contract-cases.json";
@@ -65,9 +66,13 @@ test("no evidence is exportable; empty generation and degraded results have dist
   expect(screen.getByText(/Degraded result/)).toBeVisible();
 });
 afterEach(() => vi.restoreAllMocks());
-test("download contains exactly the projected result, without administrative fields", async () => {
+test.each(["completed", "no_evidence"] as const)("download of %s is exactly the projected public result", async status => {
   const result = queryResult.parse({ ...direct, external_requests: ["private"], configuration: { ...direct.configuration,
     generation: { ...direct.configuration.generation, endpoint: "private" } } });
+  if (status === "no_evidence") {
+    Object.assign(result, { status, mode: "document", answer: null, context: null, prompt: null });
+    result.metrics.generation = null;
+  }
   const capture = vi.fn(() => "blob:test");
   Object.defineProperties(URL, { createObjectURL: { configurable: true, value: capture },
     revokeObjectURL: { configurable: true, value: vi.fn() } });
@@ -78,5 +83,19 @@ test("download contains exactly the projected result, without administrative fie
   const reader = new FileReader();
   const text = new Promise<string>(resolve => { reader.onload = () => resolve(String(reader.result)); });
   reader.readAsText(blob);
-  expect(JSON.parse(await text)).toEqual(direct);
+  expect(JSON.parse(await text)).toEqual(status === "completed" ? direct : queryResult.parse(result));
+});
+
+test("GitHub, UniProt and publication links keep the experiment tab open without a referrer", () => {
+  const result = sample("hybrid");
+  const publication = result.references.find(item => item.source === "Europe PMC")!;
+  publication.url = "https://europepmc.org/article/MED/1";
+  render(<><Header status="API available"/><Overview request={initial} draft={initial} result={result}/>
+    <ResultInspector result={result}/></>);
+  fireEvent.click(screen.getByRole("tab", { name: "Documents" }));
+  for (const name of [/GitHub/, /UniProt/, /Europe PMC/]) {
+    const link = screen.getByRole("link", { name });
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  }
 });

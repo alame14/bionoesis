@@ -3,15 +3,20 @@
 from dataclasses import replace
 import json
 import logging
+import sys
 from threading import Event
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from api.app import create_app
 from cache import LocalCache
+from execution import RunControl
+import main
+import source_client
 from query_options import MODES
 from settings import ServerSettings
 
@@ -101,6 +106,52 @@ def test_full_text_fallback_provenance(client, pipeline):
     assert result["references"][0]["content_selection"]["reason"] == "no_usable_body"
     assert result["degradation"]["events"][0]["kind"] == "full_text_fallback"
     assert len(result["references"][0]["provenance"]) == 2
+
+
+@pytest.mark.parametrize("abstract", ["Selected evidence.", ""])
+def test_exhausted_full_text_retries_keep_api_and_cli_policy_aligned(monkeypatch, client, pipeline, tmp_path, abstract):
+    pipeline.records[0]["abstractText"] = abstract
+    upstream = requests.get
+    attempts = []
+    def get(url, **kwargs):
+        if not url.endswith("fullTextXML"):
+            return upstream(url, **kwargs)
+        attempts.append(url)
+        raise requests.ReadTimeout("private upstream detail")
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(RunControl, "wait", lambda control, _: control.checkpoint())
+    monkeypatch.setattr(source_client.time, "sleep", lambda _: None)
+
+    response = client.post("/api/v1/query/stream", json={**BODY, "mode": "hybrid", "abstracts_only": False})
+    terminal = json.loads(response.text.splitlines()[-1])
+    assert response.status_code == 200 and len(attempts) == 3
+    assert "private upstream detail" not in response.text
+
+    path = tmp_path / "cli.json"
+    monkeypatch.setattr(sys, "argv", ["main.py", "--mode", "hybrid", "--protein", "ANXA2",
+                                     "--question", "Role?", "--no-cache", "--export", str(path)])
+    if abstract:
+        assert terminal["type"] == "completed"
+        result = terminal["data"]["result"]
+        assert result["schema_version"] == "1.0"
+        assert {"code": "full_text_fallback", "source": "Europe PMC"} in result["warnings"]
+        main.main()
+        cli = json.loads(path.read_text())
+        assert cli["schema_version"] == "1.3"
+        assert cli["degradation"] == result["degradation"]
+        documents = [item for item in cli["references"] if item["source"] == "Europe PMC"]
+        assert documents[0]["content_type"] == "abstract"
+        assert [item["retry_decision"] for item in cli["external_requests"] if item["operation"] == "full_text"] == [
+            "retry", "retry", "exhausted",
+        ]
+    else:
+        assert terminal["type"] == "error" and terminal["data"]["http_status"] == 504
+        assert terminal["data"]["error"]["code"] == "dependency_timeout"
+        assert terminal["data"]["error"]["source"] == "Europe PMC"
+        with pytest.raises(SystemExit, match="1"):
+            main.main()
+        assert not path.exists() and not pipeline.post_calls
+    assert len(attempts) == 6
 
 
 def test_empty_answer_and_token_limit_are_warnings(client, pipeline):

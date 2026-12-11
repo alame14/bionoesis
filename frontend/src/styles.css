@@ -8,6 +8,10 @@ h1 { line-height: 1.1; font-size: 1.9rem; }
 h2 { font-size: 1.35rem; } h3 { font-size: 1.15rem; }
 a { color: #245b91; } header a { color: white; }
 .badge, .pill { font-size: .85rem; border-radius: 1rem; padding: .2rem .75rem; background: #def4ef; color: #115c55; }
+.pill-active { background: #e4effb; color: #234b73; }
+.pill-error { background: #fff0ef; color: #8c2826; }
+.pill-cancelled, .pill-neutral { background: #edf0f3; color: #394755; }
+.pill-interrupted { background: #fff7df; color: #694810; }
 main { max-width: 108rem; margin: auto; padding: 1rem; display: grid; grid-template-columns: minmax(17rem, 28fr) minmax(0, 72fr); gap: 1rem; align-items: start; }
 article, .config { display: grid; gap: .85rem; min-width: 0; }
 .card { background: #fff; border: 1px solid #dce4ec; border-radius: .6rem; padding: 1rem; min-width: 0; overflow-wrap: anywhere; }

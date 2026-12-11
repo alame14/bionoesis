@@ -53,7 +53,7 @@ be finite. Boolean values are exactly `true` or `false`.
 | `BIONOESIS_CACHE_TTL_DAYS` | `7` | External-data validity, days |
 | `BIONOESIS_ALLOW_STALE_CACHE` | `false` | Allow compatible expired data after temporary failure only |
 | `BIONOESIS_LOG_LEVEL` | `INFO` | Application log threshold |
-| `BIONOESIS_LOG_FILE` | Unset | Optional **new** UTF-8 server log, created exclusively |
+| `BIONOESIS_LOG_FILE` | Unset | Nonempty file path for a **new** UTF-8 application log; overridden by the launcher option |
 | `BIONOESIS_STREAM_BUFFER_SIZE` | `64` | Positive maximum pending event count |
 | `BIONOESIS_STREAM_PUT_TIMEOUT` | `5` | Positive publication/startup waiting timeout, seconds |
 
@@ -62,12 +62,46 @@ enabled storage. Existing cache format/keys remain compatible. No generated answ
 cache, startup model loading, dependency installation or model download is added.
 The E5 Hub-cache override `SENTENCE_TRANSFORMERS_HOME` retains its existing meaning.
 
-Log parent directories must already exist and the log must not be the cache
-database. Existing log files are refused on restart, not appended or truncated;
-choose a new path or omit the file setting. Default application logs use stderr.
-Application handlers do not reconfigure Uvicorn/root/library handlers. Their
-experiment IDs are explicitly bound in the worker and reset between experiments.
-One application lifespan per process is the supported logging configuration.
+### Native server logs
+
+```bash
+python src/server.py
+python src/server.py --log-file=auto
+python src/server.py --log-file="experiments/my-session.log"
+python src/server.py --help
+```
+
+The order is `--log-file`, then `BIONOESIS_LOG_FILE`, then console only.
+Only the launcher option interprets the exact value `auto`: it chooses a unique
+UTC-timestamped file under `experiments/logs/`. The environment variable accepts a
+literal path (`auto` there is a filename); leave it unset for console only. Relative
+paths use the server process's working directory. Start from the repository root
+for the examples above. The server creates missing parents and prints the absolute
+destination on stderr at startup. Files use exclusive creation with private
+permissions on POSIX. The cache database and its sidecars cannot be log destinations.
+An existing file, including a symlink, is never overwritten; a file or directory
+creation failure prevents startup. Choose a new path on restart.
+
+One file covers one server session and can include multiple experiments. Application
+records go to stderr and to the optional file with UTC timestamps and
+`experiment_id` where available. Stop the foreground server with Ctrl+C; it closes
+the application log after the worker finishes cleanup. Access logs from Uvicorn,
+third-party warnings and Vite output are separate. Search the private application
+log by the ID shown in the diagnostic export. Use INFO for routine collection;
+DEBUG can record functional source parameters. `experiments/` and `*.log` are
+Git-ignored. Keep captured logs private regardless of location.
+
+To investigate traffic or library warnings, an operator can capture the entire
+server terminal separately (Bash example; choose a fresh filename):
+
+```bash
+mkdir -p experiments/logs
+(umask 077; set -o pipefail; python src/server.py 2>&1 | tee experiments/logs/server-console.log)
+```
+
+This includes Uvicorn access records and warnings, which can contain local paths
+or request URLs. Vite runs in a different process and requires its own capture.
+The application file is preferable for routine correlation.
 
 Example configuration, without installing or downloading anything:
 
@@ -182,6 +216,35 @@ Future Replay consumers can use the same public result schema with a different
 delivery provider. Recorded execution metrics must remain distinct from future
 simulated playback timings. No Replay implementation or export converter is
 provided in this version.
+
+### Incomplete web experiments
+
+The web demonstrator exports completed results (including `no_evidence`) as the
+unchanged public result JSON 1.0. **Download diagnostic JSON** is available for an
+incomplete submission or stream. It is built in the browser in the separate
+`bionoesis.web-diagnostic` format, `format_version: "1.0"`:
+
+- `submitted_request`: the submitted question, mode, protein and options, not
+  the confirmed effective server configuration.
+- `client`: observed outcome, status origin, reason, UTC submission/end times
+  and elapsed seconds measured by the browser. The reasons are `server_error`,
+  `cancelled_locally`, `transport_interrupted`, `missing_terminal`,
+  `invalid_stream` and `http_rejected`. A local outcome does not establish how
+  the worker ended.
+- `server`: observed ID, HTTP status, validated error terminal and its status,
+  and filtered structured public error, when available. An HTTP rejection
+  before streaming is distinct from an error event inside an HTTP 200 response.
+- `events`: the validated event prefix in sequence order, with server UTC
+  timestamps; progress durations retain their inclusive meaning. An unknown
+  stage is represented by `null`. Chunk entries mark observed fragments;
+  `partial_answer` contains the exact concatenated text, or `null` without text.
+- `phases`: the last observed states for preparation, knowledge retrieval,
+  semantic processing, context construction and generation, in that order.
+
+The diagnostic is not a Replay result or a substitute for CLI JSON 1.3. It does
+not reconstruct untransmitted references, configuration, final metrics, retry
+details or warnings. Public error diagnostics exclude raw exception and HTTP
+body content. Use the private journal for retry details if an ID was received.
 
 ## Errors and concurrency
 

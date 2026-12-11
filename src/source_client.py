@@ -101,9 +101,9 @@ def request_source(source, operation, endpoint, params, timeout, metrics, stage)
         delay = max(float(attempt), trace["retry_after_seconds"] or 0.0)
         decision = ("retry_after_exceeds_cap" if delay > RETRY_AFTER_CAP else
                     "exhausted" if attempt == MAX_ATTEMPTS else "retry")
-        trace["retry_decision"] = decision
         if response is not None:
             response.close()
+        trace["retry_decision"] = decision
         logger.warning("event=source_retry source=%s attempt=%s decision=%s status_code=%s",
                        source, attempt, decision, status)
         if decision != "retry":
@@ -185,6 +185,12 @@ def acquire(source, operation, endpoint, params, fetch, validate, *, cache=None,
                     logger.warning("event=stale_cache source=%s age_seconds=%.3f operation_id=%s",
                                    source, entry.age_seconds, record["operation_id"])
                     return value, record
+                if (source == "Europe PMC" and operation == "full_text" and xml and temporary
+                        and len(metrics.external_requests) > before
+                        and metrics.external_requests[-1]["retry_decision"] == "exhausted"):
+                    metrics.checkpoint()
+                    record.update(outcome="unavailable", unavailable_reason="transient_retries_exhausted")
+                # The documentary caller decides whether the available evidence is sufficient.
                 raise
             metrics.checkpoint()
             if source == "UniProt" and operation == "protein_entry" and response.status_code == 404:

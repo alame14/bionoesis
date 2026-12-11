@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from contextlib import contextmanager
 from contextvars import ContextVar
 import logging
+import os
 import sys
 
 experiment_context = ContextVar("bionoesis_experiment_id", default="-")
@@ -53,7 +54,7 @@ def configure_logging(experiment_id=None, level="INFO", path=None):
     stream = None
     try:
         if path is not None:
-            stream = open(path, "x", encoding="utf-8")
+            stream = open(path, "x", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600))
         formatter = UTCFormatter("%(asctime)s %(levelname)s %(name)s experiment_id=%(experiment_id)s %(message)s")
         for output in ([sys.stderr, stream] if stream is not None else [sys.stderr]):
             handler = StrictStreamHandler(output)

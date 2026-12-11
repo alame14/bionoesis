@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass, field
 import logging
-import time
 from html.parser import HTMLParser
 from xml.etree import ElementTree
 
@@ -135,6 +134,7 @@ def retrieve_documents(
     logger.info("event=publications_deduplicated removed=%s retained=%s",
                 metrics.deduplication["duplicates_removed"], len(records))
     documents = []
+    exhausted_error = None
     for record in records:
         metrics.checkpoint()
         document_provenance = [provenance(search_operation)]
@@ -151,20 +151,34 @@ def retrieve_documents(
         if not abstracts_only and pmcid:
             logger.info("Fetching full text.")
             endpoint = f"{BASE_URL}/{pmcid}/fullTextXML"
-            full_xml, full_operation = acquire("Europe PMC", "full_text", endpoint, None,
-                lambda: request_document(endpoint, document_timeout, metrics=metrics),
-                lambda payload: extract_full_text(payload) is not None, cache=cache, metrics=metrics, xml=True)
+            operation_index = len(metrics.retrieval_operations)
+            try:
+                full_xml, full_operation = acquire("Europe PMC", "full_text", endpoint, None,
+                    lambda: request_document(endpoint, document_timeout, metrics=metrics),
+                    lambda payload: extract_full_text(payload) is not None, cache=cache, metrics=metrics, xml=True)
+            except requests.RequestException as error:
+                if len(metrics.retrieval_operations) <= operation_index:
+                    raise
+                full_operation = metrics.retrieval_operations[operation_index]
+                if full_operation["unavailable_reason"] != "transient_retries_exhausted":
+                    raise
+                metrics.checkpoint()
+                exhausted_error = error
+                full_xml = None
             document_provenance.append(provenance(full_operation))
             if full_xml is None:
                 selection["reason"] = full_operation.get("unavailable_reason", "unavailable")
-                logger.warning("Full text unavailable; using abstract if available.")
+                logger.warning("Full text unavailable; reason=%s operation_id=%s",
+                               selection["reason"], full_operation["operation_id"])
             else:
                 with metrics.stage("document_preparation"):
                     text = extract_full_text(full_xml)
                     content_type = "full text"
                     selection.update(selected="full text", reason="usable_body")
         if not abstracts_only and content_type == "abstract":
-            metrics.degrade("full_text_fallback", "Europe PMC", search_operation["operation_id"], selection["reason"])
+            operation_id = full_operation["operation_id"] if pmcid else search_operation["operation_id"]
+            kind = "full_text_fallback" if text.strip() else "full_text_excluded"
+            metrics.degrade(kind, "Europe PMC", operation_id, selection["reason"])
         if not text.strip():
             stats["documents_skipped_no_text"] += 1
             logger.info("Skipping a record without accessible text.")
@@ -184,5 +198,8 @@ def retrieve_documents(
             stats["document_characters"] += len(text)
             stats["full_text_documents" if content_type == "full text" else "abstract_documents"] += 1
         logger.info("Retrieved document: %s, %s characters.", content_type, len(text))
+    metrics.checkpoint()
+    if not documents and exhausted_error is not None:
+        raise exhausted_error
     logger.info("Retrieved %s documents, %s characters total.", len(documents), stats["document_characters"])
     return documents

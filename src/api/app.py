@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
+import sys
 import uuid
 
 from fastapi import FastAPI
@@ -75,9 +76,23 @@ def create_app(settings: ServerSettings | None = None):
 
     @asynccontextmanager
     async def lifespan(app):
-        configuration = configure_logging(level=settings.log_level, path=settings.log_file)
+        path = settings.log_file
+        try:
+            if path is not None:
+                path = Path(path).absolute()
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            raise RuntimeError("Cannot create the requested server log directory.") from None
+        try:
+            configuration = configure_logging(level=settings.log_level, path=path)
+        except FileExistsError:
+            raise RuntimeError("Server log destination already exists; choose a new file.") from None
+        except OSError:
+            raise RuntimeError("Cannot create or open the requested server log file.") from None
         runner = None
         try:
+            if path is not None:
+                print(f"BioNoesis application log: {str(path)!r}", file=sys.stderr, flush=True)
             runner = ExperimentRunner()
             app.state.runner = runner
             yield

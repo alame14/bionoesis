@@ -1,14 +1,11 @@
 import { z } from "zod";
-import { capabilities, errorResponse, health, type QueryRequest } from "../contracts";
+import { capabilities, errorResponse, health, type ErrorResponse, type QueryRequest } from "../contracts";
 import { readExperiment } from "./ndjson";
-import type { ExperimentProvider } from "./types";
+import { DeliveryFailure, type ExperimentProvider } from "./types";
 
-export class PublicFailure extends Error {
-  constructor(status: number, data: z.infer<typeof errorResponse>, streamed: boolean) {
-    const { error } = data;
-    const fields = error.details.map(item => `${item.location.join(".")}: ${item.kind}`);
-    super([`${streamed ? "Experiment error" : "HTTP rejection"} ${status} · ${error.code}: ${error.message}`,
-      error.source, ...fields].filter(Boolean).join(" · "));
+export class PublicFailure extends DeliveryFailure {
+  constructor(status: number, readonly data: ErrorResponse) {
+    super("http_rejected", `HTTP rejection ${status}`, status);
   }
 }
 
@@ -30,14 +27,19 @@ export const live = {
     if (!response.ok) {
       if (mime === "application/json") {
         const parsed = errorResponse.safeParse(await response.json().catch(() => null));
-        if (parsed.success) throw new PublicFailure(response.status, parsed.data, false);
+        if (parsed.success) throw new PublicFailure(response.status, parsed.data);
       }
-      throw new Error(`HTTP ${response.status}: no valid public error response.`);
+      throw new DeliveryFailure("http_rejected", `HTTP rejection ${response.status}`, response.status);
     }
     if (response.status !== 200 || mime !== "application/x-ndjson" || !response.body) {
-      throw new Error("Expected an HTTP 200 NDJSON stream.");
+      throw new DeliveryFailure("invalid_stream", "Expected an HTTP 200 NDJSON stream.", response.status);
     }
-    yield* readExperiment(response.body, request);
+    try {
+      yield* readExperiment(response.body, request);
+    } catch (error) {
+      if (error instanceof DeliveryFailure) throw new DeliveryFailure(error.reason, error.message, 200);
+      throw new DeliveryFailure("transport_interrupted", "Experiment connection was interrupted.", 200);
+    }
   },
 } satisfies ExperimentProvider & {
   health(signal: AbortSignal): Promise<z.infer<typeof health>>;

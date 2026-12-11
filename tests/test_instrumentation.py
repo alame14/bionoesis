@@ -13,6 +13,7 @@ import europe_pmc
 import instrumentation
 import llm
 import retrieval
+import source_client
 import uniprot
 from instrumentation import RunMetrics, STAGES
 from logging_config import LoggingFailure
@@ -148,7 +149,7 @@ def test_europe_search_fallback_and_transport_attempts(monkeypatch):
                             response({"resultList": {"result": records}})])
     monkeypatch.setattr(europe_pmc.requests, "get", get)
     sleep = Mock()
-    monkeypatch.setattr(europe_pmc.time, "sleep", sleep)
+    monkeypatch.setattr(source_client.time, "sleep", sleep)
     docs = europe_pmc.retrieve_documents("ANXA2", 'Role "quoted"?', abstracts_only=True, metrics=metrics)
     assert len(docs) == 1
     sleep.assert_called_once_with(1)

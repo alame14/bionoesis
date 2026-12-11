@@ -5,7 +5,7 @@ import math
 import os
 from pathlib import Path
 
-from cache import CacheConfig
+from cache import CacheConfig, DATABASE_NAME
 from llm import DEFAULT_MODEL, OLLAMA_URL, validate_ollama_url
 
 VERSION = "0.1.4"
@@ -43,16 +43,20 @@ class ServerSettings:
             raise ValueError("Stale recovery requires enabled, non-refreshing cache")
         if self.cache.refresh and not self.cache.enabled:
             raise ValueError("Cache refresh requires enabled storage")
-        if (self.log_file is not None
-                and Path(self.log_file).resolve() == (self.cache.path / "cache.sqlite3").resolve()):
-            raise ValueError("Log destination must not target the cache database")
+        if self.log_file is not None:
+            target = Path(self.log_file).resolve()
+            database = self.cache.path.resolve() / DATABASE_NAME
+            for suffix in ("", "-journal", "-wal", "-shm"):
+                reserved = database.with_name(database.name + suffix)
+                if target.is_relative_to(reserved) or target.is_relative_to(reserved.resolve()):
+                    raise ValueError("Log destination must not target the cache database or its sidecars")
         if type(self.stream_buffer_size) is not int or self.stream_buffer_size <= 0:
             raise ValueError("Stream buffer size must be a positive integer")
         if self.log_level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
             raise ValueError("Invalid application log level")
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls, *, log_file: Path | None = None):
         """Read only documented application variables; never load dotenv files."""
         def value(name, default):
             return os.environ.get("BIONOESIS_" + name, default)
@@ -63,7 +67,13 @@ class ServerSettings:
                 raise ValueError("Boolean server variables must be true or false")
             return raw == "true"
 
-        directory, log_file = value("CACHE_DIR", None), value("LOG_FILE", None)
+        directory = value("CACHE_DIR", None)
+        if log_file is None:
+            log_path = value("LOG_FILE", None)
+            if log_path is not None:
+                if not log_path.strip():
+                    raise ValueError("BIONOESIS_LOG_FILE must be a nonempty path")
+                log_file = Path(log_path)
         return cls(
             host=value("HOST", cls.host), port=int(value("PORT", cls.port)),
             ollama_url=value("OLLAMA_URL", cls.ollama_url),
@@ -77,7 +87,7 @@ class ServerSettings:
                               float(value("CACHE_TTL_DAYS", 7)) * 86400,
                               boolean("ALLOW_STALE_CACHE", False)),
             log_level=value("LOG_LEVEL", cls.log_level),
-            log_file=Path(log_file) if log_file is not None else None,
+            log_file=log_file,
             stream_buffer_size=int(value("STREAM_BUFFER_SIZE", cls.stream_buffer_size)),
             stream_put_timeout=float(value("STREAM_PUT_TIMEOUT", cls.stream_put_timeout)),
         )

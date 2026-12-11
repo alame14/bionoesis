@@ -122,6 +122,7 @@ export const errorResponse = z.object({
     details: z.array(z.object({ location: z.array(z.union([text, z.int()])), kind: text })).default([]),
   }),
 });
+export type ErrorResponse = z.infer<typeof errorResponse>;
 const envelope = { event_schema_version: z.literal("1.0"), experiment_id: z.uuid(), sequence: z.int().positive(), timestamp: utc };
 export const streamEvent = z.discriminatedUnion("type", [
   z.object({ ...envelope, type: z.literal("started"), data: z.object({ mode, api_version: z.literal("1"), result_schema_version: z.literal("1.0") }) }),

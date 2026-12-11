@@ -1,26 +1,44 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { Capabilities, QueryRequest, QueryResult, StreamEvent } from "../contracts";
 import { live, PublicFailure } from "../providers/live";
+import { DeliveryFailure } from "../providers/types";
+import type { Progress } from "./phases";
 
-type Status = "Idle" | "Submitting" | "Running" | "Completed" | "No evidence" | "Failed" | "Cancellation requested" | "Cancelled locally";
-export type Progress = Extract<StreamEvent, { type: "progress" }>;
-interface State {
-  status: Status; request?: QueryRequest; result?: QueryResult; failure?: string;
+type Status = "Idle" | "Submitting" | "Running" | "Completed" | "No evidence" | "Failed" | "Cancellation requested"
+  | "Cancelled locally" | "Interrupted" | "Request rejected";
+type Started = Extract<StreamEvent, { type: "started" }>;
+type ServerError = Extract<StreamEvent, { type: "error" }>;
+type End =
+  | { reason: "server_error"; event: ServerError }
+  | { reason: "http_rejected"; httpStatus?: number; rejection?: PublicFailure["data"] }
+  | { reason: "cancelled_locally" | "transport_interrupted" | "missing_terminal" | "invalid_stream"; httpStatus?: number };
+type Timing = { ended_at: string; elapsed_seconds: number };
+export interface State {
+  status: Status; request?: QueryRequest; result?: QueryResult; started?: Started;
+  submittedAt?: string; end?: End & Timing;
   text: string; progress: Progress[];
+  chunks: Pick<Extract<StreamEvent, { type: "chunk" }>, "sequence" | "timestamp">[];
 }
-const initial: State = { status: "Idle", text: "", progress: [] };
-type Action = { request: QueryRequest } | { event: StreamEvent } | { status: Status; failure?: string };
+const initial: State = { status: "Idle", text: "", progress: [], chunks: [] };
+type Action = { request: QueryRequest; submittedAt: string }
+  | { event: Exclude<StreamEvent, ServerError> } | { end: End & Timing } | { status: Status };
 function reduce(state: State, action: Action): State {
-  if ("request" in action) return { ...initial, status: "Submitting", request: action.request };
+  if ("request" in action) return { ...initial, ...action, status: "Submitting" };
+  if ("end" in action) {
+    const { reason } = action.end;
+    const status = reason === "server_error" ? "Failed" : reason === "http_rejected" ? "Request rejected"
+      : reason === "cancelled_locally" ? "Cancelled locally" : "Interrupted";
+    return { ...state, status, end: action.end };
+  }
   if ("status" in action) return { ...state, ...action };
   const { event } = action;
   switch (event.type) {
-    case "started": return { ...state, status: "Running" };
+    case "started": return { ...state, status: "Running", started: event };
     case "progress": return { ...state, progress: [...state.progress, event] };
-    case "chunk": return { ...state, text: state.text + event.data.text };
+    case "chunk": return { ...state, text: state.text + event.data.text,
+      chunks: [...state.chunks, { sequence: event.sequence, timestamp: event.timestamp }] };
     case "completed": return { ...state, result: event.data.result,
       status: event.data.result.status === "completed" ? "Completed" : "No evidence" };
-    case "error": return { ...state, status: "Failed", failure: new PublicFailure(event.data.http_status, event.data, true).message };
   }
 }
 type Availability = "Checking API" | "API available" | "API busy" | "API unavailable";
@@ -31,13 +49,15 @@ export function useExperiment(provider = live) {
   const [caps, setCaps] = useState<Capabilities>();
   const [capsError, setCapsError] = useState(false);
   const [epoch, setEpoch] = useState(0);
-  const execution = useRef<AbortController | null>(null);
+  const execution = useRef<{ controller: AbortController; ended: boolean } | null>(null);
   const admission = useRef(false);
+  const healthLost = useRef(false);
   const generation = useRef(0);
   const refresh = useCallback(() => {
     generation.current++;
     admission.current = false;
-    availabilityChanged("Checking API");
+    setCaps(undefined);
+    if (!healthLost.current) availabilityChanged("Checking API");
     setEpoch(value => value + 1);
   }, []);
 
@@ -50,11 +70,14 @@ export function useExperiment(provider = live) {
       try {
         const info = await provider.health(AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]));
         if (active && owner === generation.current) {
+          healthLost.current = false;
           availabilityChanged(info.busy ? "API busy" : "API available");
           admission.current = !info.busy;
         }
       } catch {
         if (active && owner === generation.current) {
+          healthLost.current = true;
+          setCaps(undefined);
           availabilityChanged("API unavailable");
           admission.current = false;
         }
@@ -63,44 +86,61 @@ export function useExperiment(provider = live) {
     void check();
     return () => { active = false; clearTimeout(timer); controller.abort(); };
   }, [provider, epoch]);
+  const unavailable = availability === "API unavailable";
   useEffect(() => {
+    if (unavailable) return;
     let active = true;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
         const data = await provider.capabilities(AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]));
-        if (active) { setCaps(data); setCapsError(!data.streaming.available); }
+        if (active && !healthLost.current) { setCaps(data); setCapsError(!data.streaming.available); }
       } catch {
         if (active) { setCapsError(true); setCaps(undefined); timer = setTimeout(load, 5000); }
       }
     }
     void load();
     return () => { active = false; clearTimeout(timer); controller.abort(); };
-  }, [provider, epoch]);
+  }, [provider, epoch, unavailable]);
   useEffect(() => () => {
-    const controller = execution.current;
+    const owner = execution.current;
     execution.current = null;
-    controller?.abort();
+    owner?.controller.abort();
   }, []);
 
   async function run(request: QueryRequest) {
     if (execution.current || !admission.current || !caps?.streaming.available) return;
     const controller = new AbortController();
-    execution.current = controller;
-    dispatch({ request });
+    const owner = { controller, ended: false };
+    execution.current = owner;
+    const startedAt = performance.now();
+    const finish = (end: End) => {
+      owner.ended = true;
+      dispatch({ end: { ...end, ended_at: new Date().toISOString(),
+        elapsed_seconds: (performance.now() - startedAt) / 1000 } });
+    };
+    dispatch({ request, submittedAt: new Date().toISOString() });
     try {
       for await (const event of provider.execute(request, controller.signal)) {
+        if (execution.current !== owner) return;
+        // A terminal delivered by the provider has already been validated through EOF.
+        if (event.type === "error") { finish({ reason: "server_error", event }); return; }
+        if (event.type === "completed") { owner.ended = true; dispatch({ event }); return; }
         controller.signal.throwIfAborted();
-        if (execution.current === controller) dispatch({ event });
+        dispatch({ event });
       }
+      controller.signal.throwIfAborted();
+      finish({ reason: "missing_terminal" });
     } catch (error) {
-      if (execution.current === controller) {
-        if (controller.signal.aborted) dispatch({ status: "Cancelled locally" });
-        else dispatch({ status: "Failed", failure: error instanceof Error ? error.message : "Experiment transport failed." });
+      if (execution.current === owner && !owner.ended) {
+        const httpStatus = error instanceof DeliveryFailure ? error.httpStatus : undefined;
+        if (controller.signal.aborted) finish({ reason: "cancelled_locally", httpStatus });
+        else if (error instanceof PublicFailure) finish({ reason: "http_rejected", httpStatus, rejection: error.data });
+        else finish({ reason: error instanceof DeliveryFailure ? error.reason : "transport_interrupted", httpStatus });
       }
     } finally {
-      if (execution.current === controller) {
+      if (execution.current === owner) {
         execution.current = null;
         controller.abort();
         refresh();
@@ -108,9 +148,10 @@ export function useExperiment(provider = live) {
     }
   }
   function stop() {
-    if (!execution.current || execution.current.signal.aborted) return;
+    const owner = execution.current;
+    if (!owner || owner.ended || owner.controller.signal.aborted) return;
     dispatch({ status: "Cancellation requested" });
-    execution.current.abort();
+    owner.controller.abort();
   }
   const active = ["Submitting", "Running", "Cancellation requested"].includes(state.status);
   return { state, availability, caps, capsError, run, stop, active,

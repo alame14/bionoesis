@@ -265,8 +265,9 @@ validation. The model is asked to acknowledge uncertainty, without enforcement.
    `--limit` records. If no records are returned, search the protein term alone.
 2. Deduplicate notices conservatively by DOI/PMID/PMCID, then parse abstracts.
    Unless `--abstracts-only` is set, attempt full-text XML for
-   records with a PMCID and extract the article body. Unavailable full text
-   (HTTP 403/404) permits an abstract fallback; records without usable text are skipped.
+   records with a PMCID and extract the article body. Unavailable full text can
+   permit an abstract fallback under the policy below; records without usable
+   text are skipped unless the technical failure leaves no documentary content.
 3. Split text at word boundaries into passages of at most 500 characters. There
    is no overlap; exceptionally, a word exceeding the size limit is split into
    bounded pieces without losing its characters. Ordinary chunk boundaries are unchanged.
@@ -884,12 +885,16 @@ SSL/security, URL/header/schema configuration and unqualified proxy errors are
 excluded from both retries and stale recovery by one shared classifier.
 
 JATS article bodies are extracted with namespace support. A 403/404 or valid
-article without a usable body permits abstract fallback; malformed XML, unexpected
-root elements and exhausted technical failures do not silently downgrade to an
-abstract. A compatible stale full-text response may recover a temporary failure
-only when explicitly allowed. Abstract-only mode does not even read full-text
-cache entries. Content-selection reasons and degradation events explain the
-difference between normal unavailability, successful empty evidence, and failure.
+article without a usable body permits abstract fallback. If full-text transport
+retries are exhausted, a valid, compatible stale cache entry still takes precedence
+when explicitly allowed. Otherwise the same publication's usable abstract is used,
+or the record is excluded. Both actions are traced against the full-text operation;
+the abstract's origin is the search record. If the technical failure leaves no
+usable documentary content, the dependency error propagates even in Hybrid.
+Malformed XML, unexpected roots, early termination at the `Retry-After` cap,
+non-retryable errors and cancellation do not enable this additional fallback.
+Abstract-only mode does not read full-text cache entries. Failed XML acquisitions
+are never cached as successful responses.
 
 ## Manual streaming validation (not an experimental result)
 

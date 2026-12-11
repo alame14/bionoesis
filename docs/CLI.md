@@ -136,9 +136,16 @@ failure is not an empty search and does not change the requested retrieval mode.
 Publication notices are deduplicated by normalized DOI/PMID/PMCID before fetching
 full texts or computing embeddings. Conflicting identifier components are kept
 separate. Provenance retains all notices of merged publications. Full-text HTTP
-403/404 or an article without a usable body permits an abstract fallback; invalid
-XML and exhausted technical failures stop retrieval unless authorized stale data
-is available. `--abstracts-only` never requests or reads cached full texts.
+403/404 or an article without a usable body permits an abstract fallback. For a
+transient full-text failure that exhausts the retry budget, a compatible stale full
+text still takes precedence if explicitly allowed. Otherwise the same publication's
+usable abstract is selected and the fallback recorded. A record without usable
+text is explicitly excluded; if a technical failure leaves no usable documentary
+content, retrieval fails, including in Hybrid. Invalid XML, permanent errors
+outside the existing 403/404 case, interruption, and an early stop when
+`Retry-After` exceeds the cap do not enable this abstract fallback. No failed
+acquisition is cached as full text. `--abstracts-only` never requests or reads
+cached full texts.
 
 Cache counts describe avoided work, not estimated speedups. In particular,
 `passages_vectorized` now counts actual unique passage encode inputs (including

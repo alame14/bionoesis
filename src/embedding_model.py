@@ -150,7 +150,7 @@ def verify_loaded_encoder(encoder, identity):
     if (getattr(config, "hidden_size", None) != identity["_dimension"]
             or encoder.max_seq_length != 512 or getattr(transformer, "do_lower_case", None) is not False
             or getattr(transformer, "backend", "torch") != "torch"
-            or encoder.get_sentence_embedding_dimension() != identity["_dimension"]):
+            or encoder.get_embedding_dimension() != identity["_dimension"]):
         raise ValueError("Loaded encoder parameters contradict the local snapshot")
     # ST 6 converts legacy on-disk boolean flags to pooling_mode and renames
     # word_embedding_dimension; older installed versions expose the old fields.

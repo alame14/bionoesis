@@ -60,10 +60,62 @@ def test_launcher_forces_one_worker_no_reload_and_loopback(monkeypatch):
     run = Mock()
     monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=run))
     monkeypatch.delenv("BIONOESIS_HOST", raising=False)
+    monkeypatch.delenv("BIONOESIS_LOG_FILE", raising=False)
     monkeypatch.setenv("BIONOESIS_PORT", "8123")
-    server.main()
-    run.assert_called_once_with("api.app:create_app", factory=True, host="127.0.0.1",
+    server.main([])
+    factory = run.call_args.args[0]
+    assert factory().state.settings.log_file is None
+    run.assert_called_once_with(factory, factory=True, host="127.0.0.1",
                                 port=8123, workers=1, reload=False, timeout_graceful_shutdown=5)
+
+def test_launcher_log_destinations_and_priority(monkeypatch, tmp_path, capsys):
+    import server
+    run = Mock()
+    monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=run))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BIONOESIS_LOG_FILE", "env/nested/server.log")
+    server.main([])
+    app = run.call_args.args[0]()
+    assert app.state.settings.log_file == Path("env/nested/server.log")
+    with TestClient(app):
+        assert (tmp_path / "env/nested/server.log").is_file()
+    monkeypatch.setenv("BIONOESIS_LOG_FILE", "")
+    server.main(["--log-file=custom/nested/session.log"])
+    app = run.call_args.args[0]()
+    with TestClient(app):
+        path = tmp_path / "custom/nested/session.log"
+        assert path.stat().st_mode & 0o777 == 0o600
+    assert str(path) in capsys.readouterr().err
+
+    filenames = set()
+    for _ in range(2):
+        server.main(["--log-file=auto"])
+        app = run.call_args.args[0]()
+        path = app.state.settings.log_file
+        assert path.parent == Path("experiments/logs")
+        assert path.match("server-*T*.??????Z-*.log")
+        with TestClient(app):
+            assert path.is_file()
+        filenames.add(path)
+    assert len(filenames) == 2
+    with pytest.raises(SystemExit, match="0"):
+        server.main(["--help"])
+    assert "BIONOESIS_LOG_FILE" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("operation", ["create", "open"])
+def test_server_log_startup_failure_is_explicit_and_safe(monkeypatch, tmp_path, operation):
+    if operation == "create":
+        monkeypatch.setattr(Path, "mkdir", Mock(side_effect=PermissionError("private path")))
+    else:
+        monkeypatch.setattr("logging_config.open", Mock(side_effect=PermissionError("private path")), raising=False)
+    logger = logging.getLogger("bionoesis")
+    handlers = list(logger.handlers)
+    message = "Cannot create the requested server log directory" if operation == "create" else "Cannot create or open"
+    with pytest.raises(RuntimeError, match=message):
+        with TestClient(create_app(ServerSettings(log_file=tmp_path / "server.log"))):
+            pytest.fail("A requested file log must not silently fall back to console")
+    assert logger.handlers == handlers
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -127,7 +179,7 @@ def test_existing_server_log_is_never_overwritten(tmp_path):
     path.write_text("original", encoding="utf-8")
     logger = logging.getLogger("bionoesis")
     handlers = list(logger.handlers)
-    with pytest.raises(FileExistsError):
+    with pytest.raises(RuntimeError, match="already exists"):
         with TestClient(create_app(ServerSettings(log_file=path))):
             pytest.fail("Startup must fail before serving requests")
     assert path.read_text() == "original" and logger.handlers == handlers

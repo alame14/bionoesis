@@ -102,4 +102,4 @@ uvicorn.Server.startup = startup
 uvicorn.run = run
 ExperimentResponse._event = event
 Thread(target=release_work, daemon=True).start()
-server.main()
+server.main([])

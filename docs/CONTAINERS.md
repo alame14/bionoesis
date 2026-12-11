@@ -90,6 +90,23 @@ It does not guarantee completion before Docker's forced termination.
 The application's five-second HTTP drain is not a total shutdown deadline.
 Inspect logs after shutdown; never assume that Ollama stopped computation.
 
+The `api` service emits BioNoesis application logs and Uvicorn output to the
+container console. For a private host copy, stop the service gracefully and
+capture the logs **before** removing the container (choose a fresh filename):
+
+```bash
+mkdir -p experiments/logs
+docker compose stop api
+(umask 077; set -o noclobber; docker compose logs --timestamps api > experiments/logs/container-api.log 2>&1)
+```
+
+Use `docker compose logs --timestamps --follow api` to follow output in the
+terminal. Host captures are ignored by Git and can include access records and
+third-party warnings; keep them private. `BIONOESIS_LOG_FILE`, if explicitly
+passed into the container, is a literal path inside that container. The standard
+Compose service does not set it or mount a log volume. Prefer capturing on the
+host to retain logs across `docker compose down`.
+
 The default generation URL is
 `http://host.docker.internal:11434/api/generate`; Linux uses `host-gateway`.
 Compose accepts `BIONOESIS_OLLAMA_URL` from the operator's environment and passes

@@ -11,10 +11,12 @@ export function Header({ status }: { status: string }) {
     {[[5,23],[22,17],[32,30],[43,23],[26,5],[19,43]].map(([x,y]) => <circle key={x} cx={x} cy={y} r="3.5"/>)}
   </svg><div className="brand"><h1>BioNoesis</h1>Biological Knowledge Explorer</div>
     <span className="badge">Live</span><span role="status" title="BioNoesis process and worker availability only">{status}</span>
-    <a href="https://github.com/alame14/bionoesis">GitHub ↗</a></header>;
+    <a href="https://github.com/alame14/bionoesis" target="_blank" rel="noopener noreferrer">GitHub ↗</a></header>;
 }
 
-export function Inspector({ children, download }: { children?: (tab: Tab) => ReactNode; download?: () => void }) {
+export function Inspector({ children, download, diagnostic }: {
+  children?: (tab: Tab) => ReactNode; download?: () => void; diagnostic?: boolean;
+}) {
   const [tab, select] = useState<Tab>(tabs[0]);
   return <section className={`card inspector ${children ? "populated" : ""}`} aria-label="Knowledge inspector">
     <div className="tabbar"><div role="tablist" aria-label="Knowledge inspector">
@@ -25,7 +27,7 @@ export function Inspector({ children, download }: { children?: (tab: Tab) => Rea
           if (next === undefined) return;
           e.preventDefault(); select(tabs[next]); document.getElementById(`tab-${next}`)?.focus();
         }}>{name}</button>)}
-    </div><button disabled={!download} onClick={download}>Download JSON</button></div>
+    </div><button disabled={!download} onClick={download}>{diagnostic ? "Download diagnostic JSON" : "Download JSON"}</button></div>
     <div id="panel" role="tabpanel" aria-labelledby={`tab-${tabs.indexOf(tab)}`} tabIndex={0}>
       {children ? children(tab) : <p className="empty">Retrieved knowledge will appear here.</p>}
     </div></section>;

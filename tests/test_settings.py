@@ -53,7 +53,9 @@ def test_environment_booleans_are_explicit(monkeypatch):
         ServerSettings.from_env()
 
 
-def test_log_destination_cannot_alias_cache_database(tmp_path):
+@pytest.mark.parametrize("name", ["cache.sqlite3", "cache.sqlite3-wal", "cache.sqlite3-shm", "cache.sqlite3-journal",
+                                  "cache.sqlite3/nested/server.log"])
+def test_log_destination_cannot_alias_cache_database(tmp_path, name):
     with pytest.raises(ValueError, match="cache database"):
-        ServerSettings(cache=CacheConfig(tmp_path), log_file=tmp_path / "cache.sqlite3")
+        ServerSettings(cache=CacheConfig(tmp_path), log_file=tmp_path / name)
     assert not (tmp_path / "cache.sqlite3").exists()
