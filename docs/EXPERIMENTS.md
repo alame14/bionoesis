@@ -39,7 +39,7 @@ The common question was:
 
 > What is the role of ANXA2 in fibrinolysis?
 
-The commands are provided in the [README](../README.md#usage). The hybrid result
+The commands are provided in the [CLI guide](CLI.md#usage). The hybrid result
 came from an earlier integration run; three additional successful runs supplied
 the direct, document, and graph results. They were not repeated measurements under
 fully controlled conditions. Preliminary runs also explored subcellular locations,

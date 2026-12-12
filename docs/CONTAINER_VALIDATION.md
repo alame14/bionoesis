@@ -2,47 +2,59 @@
 
 ## Status and scope
 
-The application reference `8a2cea8` was qualified on Linux/CPU on December 3–4,
-2026: 12 scenarios passed and two disconnect-specific concurrency windows were
-partially not observed. Cooperative cancellation and recovery were observed;
-general concurrent rejection passed. These remain minor observation reservations,
-not silently completed tests. Historical checks reported 773 native tests passing
-(four image-only skips) and 777 isolated image tests passing. Fresh E5 preparation
-and populated SQLite/E5 persistence were demonstrated in that campaign.
+The reusable smoke and full profiles qualify local Docker deployment. They do
+not replace the offline test suites, browser interactions or scientific evaluation.
+The historical v0.1.3 campaigns established fresh E5 preparation, persistence
+and five sequential generations. Two disconnect-specific concurrency observation
+reservations remain; these profiles do not repeat those timing-specific checks.
+See the [changelog](../CHANGELOG.md) for version history.
 
-The reusable procedures below are a **separate implementation**. The initial reusable-tooling
-reference **`bfbca55` is qualified**: the real smoke test passed, **14/14 operational
-stages** and final cleanup completed without manual intervention (exit 0), **956 containerized tests
-passed**, and the evidence was independently reviewed. Historical reservations
-are retained. This does not retroactively change the historical failed smoke
-described below. **Final reference `68fa087` is qualified** following the December 7,
-2026 campaign. The December 4 campaign also established E5 preparation in a fresh
-environment; the final campaign instead reused persistent caches. These procedures do not repeat the historical campaign's
-disconnects, active shutdowns, fine concurrency windows, CLI exports or error matrix.
+### Final observed results — v0.1.4, December 11–12, 2026
 
-### Final observed results — December 7, 2026
+Technical reference: `680dd5a` (Linux/CPU, prepared persistent validation volumes).
 
 | Check | Observed result |
 |---|---|
-| Native automated regression | 979 passed, four image-only tests skipped |
-| Containerized automated regression | 983 passed |
-| Operational full stages | 14/14 passed; final cleanup confirmed |
-| Individual controls | 51 PASS, one NOT_RUN (E5 acquisition unnecessary) |
-| Smoke duration (December 6) | 19.26 seconds |
-| Recurrent full duration | 734.77 seconds |
+| Native Python regression | 1,023 passed, four image-only skips |
+| Containerized Python regression | 1,027 passed |
+| Frontend regression | 63 passed; type checking, lint and build passed |
+| Smoke | PASS, 24.76 seconds |
+| Recurrent full validation | 15/15 stages passed, 717.77 seconds |
 | Real Ollama operations | Five generations and five unloads succeeded |
-| SQLite persistence after recreation | 38 entries preserved |
+| SQLite persistence | 42 entries preserved |
 | E5 identity | Unchanged and verified |
-| NDJSON | Streaming and exact reconstruction validated |
-| Manual intervention / emergency protection | None / none triggered |
-| Independent SHA-256 inventory verification | 2,356/2,356 entries verified |
+| NDJSON | Progressive delivery and exact reconstruction validated |
+| Cleanup | Confirmed for both profiles |
+| SHA-256 inventory verification | 2,564/2,564 entries verified across both runs |
 
-The durations describe this host and cache state, not universal guarantees or
-controlled speedups. Automated tests simulate external services; real generations,
-persistence and stream observations are separate experimental evidence, not
-scientific answer-quality validation. The final run is recurrent validation, not
-another acquisition or proof of a fresh-host installation. The two initial
-disconnect-window reservations remain unchanged.
+Both runs used the same qualified runtime image. The full run reused the prepared
+E5 snapshot; it was not a fresh-host installation. Durations describe this host
+and cache state, not universal guarantees. Browser checks were performed separately.
+
+All four browser modes completed with JSON exports. A real full-text-to-abstract
+fallback was observed, resolving the earlier v0.1.1 observation reservation.
+The supplementary scripted browser/CLI recipe was not completed; manual browser
+runs replaced its four-mode functional checks. Its specific keyboard/responsive
+checks and additional real CLI-in-container run were not qualified by that recipe.
+Scientific accuracy and instruction adherence are outside this qualification.
+
+### Earlier qualification results
+
+- **v0.1.3** (`68fa087`, December 7, 2026): 979 native tests passed (four image-only
+  skips), 983 containerized tests passed; 14/14 operational stages passed, with
+  51 controls PASS and one NOT_RUN (E5 acquisition unnecessary). Smoke: 19.26 s;
+  full validation: 734.77 s. Five generations and unloads, 38 persistent SQLite
+  entries, unchanged E5 identity, progressive NDJSON and confirmed cleanup.
+  All 2,356 inventory entries were verified. Fresh container E5 preparation
+  had previously been qualified on December 4, not fresh native installation.
+- **v0.1.2**: 732 application tests passed; 11 real scenarios validated and one
+  with a minor reservation (unobserved early-disconnect rejection window).
+  All four REST modes, streaming, exclusive admission and CLI compatibility
+  were exercised. Ollama-side cancellation was corroborated under the tested
+  conditions; no universal cancellation guarantee is implied.
+
+Earlier results are historical observations, not current-host guarantees.
+The full historical release notes remain available in Git history.
 
 ## Live output and final summary
 

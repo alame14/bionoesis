@@ -154,12 +154,13 @@ Cold/warm durations from different runs are not controlled performance measures.
 
 Prefer an English scientific question and explicit `--language en` for the
 documented examples. Language selection affects generation only: questions and
-retrieved evidence are not translated. Automatic language selection can be unreliable.
+retrieved evidence are not translated. Automatic language selection can be
+unreliable, and the model may also disregard an explicit language instruction.
 
 Without `--abstracts-only`, Europe PMC retrieval attempts available full-text XML
 and otherwise uses abstracts where possible; it does not bypass paywalls. Live
-full-text retrieval has been observed in previous validation. Fallback after an
-actual failed acquisition still requires complementary real-world validation.
+full-text retrieval and fallback to a usable abstract after exhausted transient
+full-text failures have both been observed.
 The examples use abstracts to keep their acquisition scope limited.
 
 ### Output and error handling
@@ -346,8 +347,6 @@ Avoid submitting confidential questions to external retrieval services.
 - Scientific accuracy and citation fidelity are not guaranteed.
 - Structured knowledge retrieval currently relies on UniProt annotations.
 - Retrieval and context selection strategies remain preliminary.
-- Live full-text retrieval has been observed; fallback after an actual failed
-  acquisition still requires complementary real-world validation.
 - Experimental evaluation is limited to an initial exploratory comparison.
 - External data sources and model revisions may affect reproducibility.
 - The application cache has no size limit, automatic eviction, or secure-erasure

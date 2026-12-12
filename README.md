@@ -2,45 +2,25 @@
 
 **Exploring biological knowledge with small language models and hybrid retrieval**
 
-BioNoesis is an exploratory research prototype for question answering about human
-proteins. It combines scientific literature from Europe PMC, structured biological
-knowledge from UniProt, semantic retrieval, and local language model inference.
+BioNoesis is a research prototype for question answering about human proteins.
+It explores how scientific literature from Europe PMC and structured knowledge
+from UniProt can support local language models, using semantic retrieval and
+inspectable evidence.
 
-The project investigates how retrieval strategies influence answer quality,
-source grounding, and computational efficiency.
-
-## Features
-
-- Local language model inference with Ollama.
-- Four modes, from model-only generation to hybrid retrieval.
-- Semantic passage ranking using multilingual E5 embeddings.
-- Source references, context inspection, streaming, and experiment exports.
-- Persistent caching of source data and embeddings.
-- A shared application engine accessible through a CLI and a REST API.
-- Local Docker Compose deployment and reusable container validation procedures.
+The application provides a web demonstrator, a CLI and a REST API. It supports
+streaming responses, context and source inspection, experiment exports and
+persistent caching of source data and embeddings.
 
 ## Available modes
 
 | Mode | Evidence used |
 |---|---|
-| `direct` (default) | Model knowledge only |
+| `direct` | Model knowledge only |
 | `document` | Europe PMC passages ranked by semantic similarity |
 | `graph` | Human protein annotations from UniProt |
 | `hybrid` | Selected literature passages and structured annotations |
 
-The current `graph` mode retrieves structured annotations through UniProt REST;
-it does not yet build or query an RDF knowledge graph.
-
-## Prerequisites
-
-- [Ollama](https://ollama.com/download) with the `qwen3.5:2b` model.
-- Python 3.12 and pip for native execution, or Docker Engine and Compose for deployment.
-- Internet access for dependency/model installation and external knowledge retrieval.
-- Sufficient RAM and disk space for the dependencies and models.
-
-CPU-only execution is supported. Minimum hardware requirements have not been
-established; memory-constrained hosts should run experiments sequentially and
-check available RAM before loading models.
+The current `graph` mode uses UniProt REST annotations, not RDF/SPARQL.
 
 ## Installation
 
@@ -51,15 +31,27 @@ git clone https://github.com/alame14/bionoesis.git
 cd bionoesis
 ```
 
-For native execution on Linux/macOS, create an isolated Python environment:
+Install [Ollama](https://ollama.com/download), start it locally and prepare the
+reference generation model:
+
+```bash
+ollama pull qwen3.5:2b
+```
+
+BioNoesis supports CPU-only execution. Run experiments sequentially on
+memory-constrained hosts; minimum hardware requirements are not established.
+Internet access is needed for installation and live source retrieval.
+
+### Native execution
+
+Create a Python 3.12 environment (Linux/macOS example):
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 ```
 
-For CPU-only Linux, install the CPU build of PyTorch first, then the application
-dependencies:
+For CPU-only Linux, install PyTorch and the application dependencies:
 
 ```bash
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
@@ -67,118 +59,67 @@ python -m pip install -r requirements.txt
 python -m pip check
 ```
 
-On other platforms, select an appropriate build using the
-[PyTorch installation guide](https://pytorch.org/get-started/locally/) before
-installing the application dependencies. A Python 3.12 Conda environment is
-also supported. For a container-only deployment, skip the native Python installation.
+For other platforms, choose the appropriate [PyTorch build](https://pytorch.org/get-started/locally/).
+A Python 3.12 Conda environment is also supported.
 
 ### Local models
 
-Start Ollama using its application or service (or run `ollama serve` in a separate
-terminal if it is not already running), then download the generation model:
-
-```bash
-ollama pull qwen3.5:2b
-```
-
-For native `document` and `hybrid` runs, prepare the embedding model before first
-use, with the Python environment activated:
+Before using `document` or `hybrid` natively, prepare the local embedding model:
 
 ```bash
 python -c 'from huggingface_hub import snapshot_download; snapshot_download("intfloat/multilingual-e5-small")'
 ```
 
-The `direct` and `graph` modes do not require E5. Models are not downloaded during
-an experiment. Docker uses a separate explicit preparation procedure described in
-[Container deployment](docs/CONTAINERS.md#persistent-storage-and-explicit-e5-preparation).
+Docker uses a separate [model preparation procedure](docs/CONTAINERS.md#persistent-storage-and-explicit-e5-preparation).
+Models are not downloaded during experiments.
+
+### Docker deployment
+
+For a container-only installation, skip the native Python environment and follow
+[Container deployment](docs/CONTAINERS.md) to configure host Ollama connectivity,
+build the image and prepare the embedding volume.
 
 ## Usage
 
-Run the commands from the repository root with the Python environment activated.
+- **Web:** open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) after starting the
+  compiled demonstrator (included in the Docker image). See the [web guide](docs/WEB.md)
+  for native setup and usage. Live execution only; Replay is not yet available.
+- **CLI:** run the following command from the prepared native environment:
 
-```bash
-python src/main.py --help
-python src/main.py --mode direct --language en --protein ANXA2 \
-  --question "What is the role of ANXA2 in fibrinolysis?"
-python src/main.py --mode document --abstracts-only --language en --protein ANXA2 \
-  --question "What is the role of ANXA2 in fibrinolysis?"
-python src/main.py --mode graph --language en --protein ANXA2 \
-  --question "What is the role of ANXA2 in fibrinolysis?"
-python src/main.py --mode hybrid --abstracts-only --language en --protein ANXA2 \
-  --question "What is the role of ANXA2 in fibrinolysis?"
-```
+  ```bash
+  python src/main.py --mode graph --language en --protein ANXA2 \
+    --question "What is the role of ANXA2 in fibrinolysis?"
+  ```
 
-See the [CLI guide](docs/CLI.md) for all parameters, streaming, source inspection,
-JSON export, cache management, logging and troubleshooting.
+- **REST API:** start `python src/server.py` or the Docker deployment, then open
+  [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for OpenAPI documentation.
 
-## Local REST API
-
-Start the API in the native environment:
-
-```bash
-python src/server.py
-```
-
-Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for the interactive
-OpenAPI interface. For a lightweight health check:
-
-```bash
-curl http://127.0.0.1:8000/api/v1/health
-```
-
-The API supports structured results and streamed NDJSON responses. It is local,
-unauthenticated, and allows one active experiment per server instance.
-Do not expose it publicly. See the [REST API guide](docs/API.md).
-
-## Docker Compose deployment
-
-Ollama remains on the host. First configure and verify host connectivity as
-described in the [container deployment guide](docs/CONTAINERS.md); on Linux,
-a host-loopback-only Ollama listener is not reachable merely through host-gateway.
-
-```bash
-docker compose build api
-docker compose up -d api
-docker compose ps
-```
-
-The API is available at the same local address. Prepare E5 separately before
-using document/hybrid modes. To stop the deployment while retaining its SQLite
-and E5 volumes:
-
-```bash
-docker compose down
-```
-
-Do not use `down -v`: it removes the named volumes and their data. The optional
-[container validation procedures](docs/CONTAINER_VALIDATION.md) provide a
-lightweight smoke test and a more complete operational validation.
+The web demonstrator and API are local and unauthenticated. Do not expose them publicly.
 
 ## Documentation
 
-| Document | Purpose |
+| Guide | Purpose |
 |---|---|
-| [CLI guide](docs/CLI.md) | Command-line options, results and experiment management |
-| [REST API](docs/API.md) | Endpoints, request/response contracts and configuration |
-| [Architecture](docs/ARCHITECTURE.md) | Application components, algorithms and technical design |
-| [Container deployment](docs/CONTAINERS.md) | Docker, host Ollama networking and persistent storage |
-| [Container validation](docs/CONTAINER_VALIDATION.md) | Automated validation procedures, results and limits |
-| [Exploratory experiments](docs/EXPERIMENTS.md) | Initial scientific observations and research perspectives |
-| [Release notes](docs/RELEASE_NOTES.md) | Version history, qualification and compatibility |
+| [Web demonstrator](docs/WEB.md) | Start and use the interactive experiment workspace |
+| [CLI](docs/CLI.md) | Parameters, context inspection, exports and logging |
+| [REST API](docs/API.md) | Endpoints, contracts and server configuration |
+| [Container deployment](docs/CONTAINERS.md) | Docker, host Ollama and persistent storage |
+| [Container validation](docs/CONTAINER_VALIDATION.md) | Reusable qualification procedures |
+| [Architecture](docs/ARCHITECTURE.md) | Components, algorithms and technical design |
+| [Exploratory experiments](docs/EXPERIMENTS.md) | Initial research observations |
+| [Changelog](CHANGELOG.md) | Version history |
 
 ## Limitations
 
-BioNoesis is an early-stage research prototype. Scientific accuracy and citation
-fidelity are not guaranteed. Live sources, model revisions and hardware may affect
-results. Retrieval modes send the protein identifier and, for Europe PMC, the
-question to external services; do not submit confidential inputs.
-
-BioNoesis is intended for research and experimentation, not clinical decision-making.
+Scientific accuracy, citation fidelity and adherence to generation instructions
+are not guaranteed. Live sources, model revisions and hardware may affect results.
+Retrieval sends protein identifiers and, for Europe PMC, questions to external
+services. Do not submit confidential inputs. BioNoesis is intended for research
+and experimentation, not clinical decision-making.
 
 ## License
 
-BioNoesis is released under the [MIT License](LICENSE). The Ollama interface and
-retrieval components build on the author's WikiRAG prototype. External packages,
-models and retrieved knowledge retain their own licenses and reuse terms.
-No model weights or publication corpus are included; see the
-[external resource terms](docs/CLI.md#external-resource-terms).
+[MIT License](LICENSE). The Ollama interface and retrieval components build on the
+author's WikiRAG prototype. External resources retain their own licenses and reuse
+terms; see [external resource terms](docs/CLI.md#external-resource-terms).
+No model weights or publication corpus are included.

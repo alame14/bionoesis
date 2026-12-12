@@ -1,6 +1,7 @@
 # Architecture
 
-BioNoesis is a modular Python application designed to explore
+BioNoesis combines a modular Python engine and a React/TypeScript web frontend
+to explore
 different knowledge retrieval and generation strategies.
 The architecture separates knowledge acquisition, evidence selection, prompt
 construction, and local language model inference.
@@ -173,6 +174,33 @@ Lightweight local revision lookup uses `huggingface_hub`, already installed by
 Sentence Transformers, without initializing the encoder. The cache implementation
 requires no additional dependency. Cache identities include installed encoding-library
 versions; no automatic package installation or model download is needed by tests.
+
+## Web frontend
+
+The `frontend/` application uses React, TypeScript, Vite and CSS. Its Live provider
+consumes health, capabilities and NDJSON streaming endpoints. The provider
+boundary anticipates Replay, but no Replay provider is implemented in v0.1.4.
+
+```text
+Browser (React)
+    |  health / capabilities / query/stream
+    v
+FastAPI --> shared application service --> retrieval / Ollama
+```
+
+The frontend validates streamed records and incrementally decodes UTF-8/NDJSON
+across transport boundaries. Phase states follow observed progress occurrences;
+transient sub-operation failures do not imply terminal failure. Exact text
+fragments are retained, and success requires a valid terminal result and stream
+completion. Browser cancellation aborts the HTTP request, not the worker directly.
+The browser distinguishes client-observed interruptions from server errors.
+Public results and incomplete-experiment diagnostics have separate contracts
+(see [API](API.md#incomplete-web-experiments)). External and generated text is
+untrusted content, not executable HTML.
+
+Vite provides a development proxy; the compiled HTML, JavaScript and CSS are
+served by FastAPI on the same origin for native and container deployment. The
+Docker multi-stage build uses Node.js only for compilation. See [web guide](WEB.md).
 
 ## Container deployment architecture
 
@@ -898,7 +926,7 @@ are never cached as successful responses.
 
 ## Manual streaming validation (not an experimental result)
 
-Run the README examples for all four modes with and without `--stream`, using
+Run the [CLI examples](CLI.md#usage) for all four modes with and without `--stream`, using
 new JSON/LOG filenames and abstracts only for documentary retrieval. Check
 progressive text, exact exported whitespace, final metrics, context inspection,
 one first-response log event, and token-limit warnings. Compare client initial
@@ -943,7 +971,12 @@ An isolated process test forbids model imports and network access during lightwe
 endpoint checks. Dependency installation still requires network access unless
 packages are available locally.
 
+Frontend checks cover components, the Live provider, streaming and diagnostic
+exports using Vitest and simulated responses. TypeScript, lint and build checks
+complement these tests; browser and Docker operational observations are separate.
+
 For the separate offline Docker test target and real operational procedures, see
 [container deployment](CONTAINERS.md#images-and-offline-tests) and
-[container validation](CONTAINER_VALIDATION.md). Version-specific regression outcomes
-and real observations are recorded in [release notes](RELEASE_NOTES.md).
+[container validation](CONTAINER_VALIDATION.md). Version-specific regression outcomes and real observations are recorded in
+[container validation](CONTAINER_VALIDATION.md#status-and-scope). See the
+[changelog](../CHANGELOG.md) for version history.

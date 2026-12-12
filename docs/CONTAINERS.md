@@ -2,22 +2,10 @@
 
 ## Qualified release scope
 
-Final reference `68fa087` completed Linux/CPU operational qualification on December
-7, 2026: 979 native tests passed (four skipped), 983 containerized tests passed,
-14/14 operational stages and final cleanup passed, and 51 controls passed with one NOT_RUN (E5
-acquisition unnecessary). Five generations and five Ollama unloads succeeded;
-38 SQLite entries persisted after recreation, E5 identity was verified unchanged,
-and NDJSON streaming/exact reconstruction passed. No manual intervention or
-emergency protection trigger occurred. All 2,356 SHA-256 inventory entries were
-independently verified; this is not an authenticity guarantee.
-
-Use **smoke** for deployment/readiness checks without generation, biological
-retrieval or E5 preparation; use **full** for regression, five real generations,
-persistence and streaming checks. Observed durations were 19.26 seconds for the December 6 smoke
-and 734.77 seconds for recurrent full validation, not universal guarantees.
-Automated tests simulate services and are distinct from these real observations.
-The two minor disconnect-window observation reservations from initial reference
-`8a2cea8` remain. See [procedures and limits](CONTAINER_VALIDATION.md).
+The runtime image includes the compiled web demonstrator and the REST API.
+For the v0.1.4 qualification results, see
+[container validation](CONTAINER_VALIDATION.md#status-and-scope). These observations cover
+Linux/CPU, not every host or fresh installation.
 
 ## Images and offline tests
 
@@ -72,8 +60,9 @@ docker compose logs --tail 100
 docker compose down
 ```
 
-Only `127.0.0.1:8000` is published. Inside the container the API listens on
-`0.0.0.0:8000`. The existing launcher fixes Uvicorn to one worker, without reload;
+Open `http://127.0.0.1:8000/` for the [web demonstrator](WEB.md) or `/docs` for
+OpenAPI documentation. Only `127.0.0.1:8000` is published. Inside the container
+the API listens on `0.0.0.0:8000`. The existing launcher fixes Uvicorn to one worker, without reload;
 do not override it with multiple workers. The healthcheck only checks process
 liveness (including while busy), not Ollama, model readiness or external sources.
 Capabilities and OpenAPI also work without inference or an installed E5 model.
@@ -209,9 +198,9 @@ but document/hybrid requires a complete prepared snapshot.
 
 The historical `8a2cea8` campaign demonstrated fresh E5 acquisition and populated
 SQLite/E5 reuse after recreation. The reusable validation reference `bfbca55` also qualified E5
-preparation in a fresh environment on December 4, 2026. Final `68fa087` validation
-was recurrent, reusing persistent SQLite/E5 caches without another acquisition;
-this is not a fresh-host installation check. A new workspace still needs its own explicit
+preparation in a fresh environment on December 4, 2026. The v0.1.3 (`68fa087`)
+and v0.1.4 (`680dd5a`) final validations reused persistent SQLite/E5 caches
+without another acquisition; neither was a fresh-host installation check. A new workspace still needs its own explicit
 preparation and verification. Record hashes, run cold/warm queries, recreate with
 `down`/`up -d`, verify hashes again and confirm cache reuse from metrics. Merely
 recreating empty volumes is not proof of SQLite or real-model reuse.

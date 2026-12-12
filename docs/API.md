@@ -10,6 +10,8 @@ python src/server.py
 The default address is **http://127.0.0.1:8000**. Interactive OpenAPI documentation
 is at `/docs`, with the machine-readable specification at `/openapi.json`.
 Do not expose this service publicly without a separate security design.
+If the frontend has been built, the same server also serves the [web demonstrator](WEB.md)
+at `/` and its compiled assets under `/assets/`.
 
 For example, from a separate terminal (these commands perform real experiments):
 
@@ -169,6 +171,7 @@ rejected. Input whitespace is retained; entirely blank strings are refused.
 Documentary parameters apply only in document/hybrid modes. These API limits do
 not restrict the CLI and are not guarantees against excessive memory use.
 The existing hybrid fixed-prompt budget can still reject an otherwise valid body.
+Language selection adds a generation instruction; it does not guarantee model adherence.
 
 Clients cannot choose endpoints, timeouts, file paths, cache administration,
 logging destinations or export destinations. Those settings belong to the server.
@@ -176,7 +179,7 @@ There is no cache-maintenance HTTP endpoint and no automatic result persistence.
 
 ## Result contract and experimental export mapping
 
-Versions are independent: application `0.1.3`, HTTP API `1`, public result `1.0`,
+Versions are independent: application `0.1.4`, HTTP API `1`, public result `1.0`,
 experimental export `1.3`.
 
 The response envelope contains `api_version`, `delivery.provider: "live"`, and
@@ -370,8 +373,8 @@ The v0.1.3 container campaign separately validated general concurrent rejection,
 cooperative cancellation, and recovery. Two disconnect-specific rejection windows
 were not observed; later reusable smoke/full profiles do not repeat those timing-specific
 checks.
-See the [release notes](RELEASE_NOTES.md) for the validation summary and retained
-limitations.
+See [container validation](CONTAINER_VALIDATION.md#status-and-scope) for
+operational qualification results.
 
 Checkpoints exist before stages/attempts, between document acquisitions, around
 encoding, during stream event processing and on publication. Retry waits are
