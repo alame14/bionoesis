@@ -1,7 +1,5 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { QueryRequest, QueryResult } from "../contracts";
-import { buildDiagnostic } from "../experiment/diagnostic";
-import type { State } from "../experiment/useExperiment";
 import { Inspector, type Tab } from "./Workspace";
 
 function SourceLink({ url, children }: { url: string; children: ReactNode }) {
@@ -12,20 +10,25 @@ function SourceLink({ url, children }: { url: string; children: ReactNode }) {
   return <a href={link.href} rel="noopener noreferrer" target="_blank">{children} ↗</a>;
 }
 
-export function Overview({ request, result, draft }: { request?: QueryRequest; result?: QueryResult; draft: QueryRequest }) {
-  if (!request) return <div className="card">Selected: {draft.protein} · <span className="capitalize">{draft.mode}</span> · No experiment executed yet</div>;
+export function Overview({ request, result, draft, replay }: {
+  request?: QueryRequest; result?: QueryResult; draft?: QueryRequest; replay?: boolean;
+}) {
+  if (!request) return <div className="card">{draft && <>Selected: {draft.protein} · <span className="capitalize">{draft.mode}</span> · </>}
+    {replay ? "No recording played yet" : "No experiment executed yet"}</div>;
   const resolved = result?.protein.resolved;
-  return <div className="card overview"><strong>Executed question:</strong> {result?.question ?? request.question}
+  return <div className="card overview"><strong>{replay ? "Recorded question:" : "Executed question:"}</strong> {result?.question ?? request.question}
     {" · "}<strong>Mode:</strong> {result?.mode ?? request.mode}
     {resolved && <> · <strong>Resolved protein:</strong> {resolved.name} ({resolved.gene}) · {resolved.accession} · <i>{resolved.organism}</i>
       {" · "}<SourceLink url={resolved.url}>UniProt</SourceLink></>}</div>;
 }
 
-export function Notices({ result, failure, interrupted, hasPartialText = false }: {
-  result?: QueryResult; failure?: string; interrupted: boolean; hasPartialText?: boolean;
+export function Notices({ result, failure, interrupted, hasPartialText = false, replay }: {
+  result?: QueryResult; failure?: string; interrupted: boolean; hasPartialText?: boolean; replay?: boolean;
 }) {
   const notes: string[] = [];
-  if (result?.mode === "direct") notes.push("Direct mode uses the language model without external evidence.");
+  if (result?.mode === "direct") notes.push(replay
+    ? "The original Direct experiment used a language model without external evidence."
+    : "Direct mode uses the language model without external evidence.");
   if (result?.status === "no_evidence") notes.push("No evidence was selected. No answer was generated.");
   if (result?.degradation.active) notes.push("Degraded result: see the recorded events in Metrics.");
   for (const warning of result?.warnings ?? []) {
@@ -134,7 +137,7 @@ function panel(tab: Tab, result: QueryResult) {
     case "Metrics": return <MetricDetails result={result} />;
   }
 }
-function download(data: unknown, filename: string) {
+export function download(data: unknown, filename: string) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
@@ -142,22 +145,14 @@ function download(data: unknown, filename: string) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
-export function ResultInspector({ result, state }: { result?: QueryResult; state?: State }) {
-  const [failedExport, setFailedExport] = useState<State["end"]>();
+export type DiagnosticExport = { download: () => void; failed: boolean };
+
+export function ResultInspector({ result, diagnostic }: { result?: QueryResult; diagnostic?: DiagnosticExport }) {
   if (result) return <Inspector download={() => download(result, `bionoesis-${result.experiment_id}.json`)}>
     {tab => panel(tab, result)}
   </Inspector>;
-  if (!state?.end) return <Inspector />;
-  function exportDiagnostic() {
-    try {
-      const data = state && buildDiagnostic(state);
-      if (!data) return;
-      const id = data.server.experiment_id;
-      download(data, `bionoesis-diagnostic${id ? `-${id}` : ""}.json`);
-      setFailedExport(undefined);
-    } catch { setFailedExport(state?.end); }
-  }
-  return <><Inspector diagnostic download={exportDiagnostic} />
-    {failedExport === state.end && <p role="alert">Could not prepare a valid diagnostic export.</p>}
+  if (!diagnostic) return <Inspector />;
+  return <><Inspector diagnostic download={diagnostic.download} />
+    {diagnostic.failed && <p role="alert">Could not prepare a valid diagnostic export.</p>}
   </>;
 }

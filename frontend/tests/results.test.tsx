@@ -139,7 +139,7 @@ test("renders no raw HTML, embedded resources or ambiguous links in generated Ma
   expect(container.querySelector("img, script, iframe, [src]")).toBeNull();
   for (const label of ["Credentials", "Relative"]) {
     expect(screen.getByText(new RegExp(`\\b${label}\\b`))).toBeVisible();
-    expect(screen.queryByRole("link", { name: label, exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: new RegExp(`^${label}$`) })).not.toBeInTheDocument();
   }
   expect(screen.getAllByRole("link")).toHaveLength(2);
   for (const [name, url] of [["HTTPS", "https://example.test/path"], ["HTTP", "http://example.test/"]]) {

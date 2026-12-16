@@ -1,0 +1,106 @@
+{
+  "format": "bionoesis.replay",
+  "format_version": "1.0",
+  "experiments": [
+    {
+      "experiment_id": "7ea5b150-05cb-4958-8d62-17074ea609f3",
+      "timestamp": "2026-12-16T11:51:19.076889+00:00",
+      "configuration": {
+        "question": "What is the role of ANXA2 in angiogenesis?",
+        "protein": "ANXA2", "mode": "direct", "model": "qwen3.5:2b", "language": "en", "max_tokens": 1024
+      },
+      "stream": true,
+      "software_version": "0.1.4",
+      "provenance": "Live demonstrator export; software version reported by the operator.",
+      "licensed_excerpts_omitted": false
+    },
+    {
+      "experiment_id": "13143a90-3fbd-4417-8c7d-9dd3293ff169",
+      "timestamp": "2026-12-16T11:54:05.280162+00:00",
+      "configuration": {
+        "question": "What is the role of ANXA2 in angiogenesis?",
+        "protein": "ANXA2", "mode": "document", "model": "qwen3.5:2b", "language": "en", "max_tokens": 1024,
+        "limit": 10, "top_k": 5, "abstracts_only": true
+      },
+      "stream": true,
+      "software_version": "0.1.4",
+      "provenance": "Live demonstrator export; software version reported by the operator.",
+      "licensed_excerpts_omitted": true
+    },
+    {
+      "experiment_id": "5a7be882-eafb-4275-a5bf-2071ed02a8d2",
+      "timestamp": "2026-12-16T11:57:38.603496+00:00",
+      "configuration": {
+        "question": "What is the role of ANXA2 in angiogenesis?",
+        "protein": "ANXA2", "mode": "graph", "model": "qwen3.5:2b", "language": "en", "max_tokens": 1024
+      },
+      "stream": true,
+      "software_version": "0.1.4",
+      "provenance": "Live demonstrator export; software version reported by the operator.",
+      "licensed_excerpts_omitted": false
+    },
+    {
+      "experiment_id": "444005b9-04ce-4e53-93ce-df0304eb08d8",
+      "timestamp": "2026-12-16T12:00:22.863694+00:00",
+      "configuration": {
+        "question": "What is the role of ANXA2 in angiogenesis?",
+        "protein": "ANXA2", "mode": "hybrid", "model": "qwen3.5:2b", "language": "en", "max_tokens": 1024,
+        "limit": 10, "top_k": 5, "abstracts_only": true
+      },
+      "stream": true,
+      "software_version": "0.1.4",
+      "provenance": "Live demonstrator export; software version reported by the operator.",
+      "licensed_excerpts_omitted": true
+    },
+    {
+      "experiment_id": "3f993e7d-2c1d-46c0-a95b-bfa66cf84016",
+      "timestamp": "2026-12-11T10:39:38.879662+00:00",
+      "configuration": {
+        "question": "What is the role of ANXA2 in fibrinolysis?",
+        "protein": "ANXA2", "mode": "direct", "model": "qwen3.5:2b", "language": "en", "max_tokens": 1024
+      },
+      "stream": true,
+      "software_version": null,
+      "provenance": "Archived Live demonstrator export; original software version not attested.",
+      "licensed_excerpts_omitted": false
+    },
+    {
+      "experiment_id": "362b8ed4-1bb5-42f0-bc94-182320d760ca",
+      "timestamp": "2026-12-11T10:47:22.617382+00:00",
+      "configuration": {
+        "question": "What is the role of ANXA2 in fibrinolysis?",
+        "protein": "ANXA2", "mode": "document", "model": "qwen3.5:2b", "language": "en", "max_tokens": 1024,
+        "limit": 10, "top_k": 5, "abstracts_only": true
+      },
+      "stream": true,
+      "software_version": null,
+      "provenance": "Archived Live demonstrator export; original software version not attested.",
+      "licensed_excerpts_omitted": false
+    },
+    {
+      "experiment_id": "3e3aa858-33e7-4805-a8bc-b21904e7f459",
+      "timestamp": "2026-12-11T10:43:57.784860+00:00",
+      "configuration": {
+        "question": "What is the role of ANXA2 in fibrinolysis?",
+        "protein": "ANXA2", "mode": "graph", "model": "qwen3.5:2b", "language": "en", "max_tokens": 1024
+      },
+      "stream": true,
+      "software_version": null,
+      "provenance": "Archived Live demonstrator export; original software version not attested.",
+      "licensed_excerpts_omitted": false
+    },
+    {
+      "experiment_id": "5929227f-dc63-4054-98c9-e66cb9203196",
+      "timestamp": "2026-12-11T10:49:46.177499+00:00",
+      "configuration": {
+        "question": "What is the role of ANXA2 in fibrinolysis?",
+        "protein": "ANXA2", "mode": "hybrid", "model": "qwen3.5:2b", "language": "en", "max_tokens": 1024,
+        "limit": 10, "top_k": 5, "abstracts_only": true
+      },
+      "stream": true,
+      "software_version": null,
+      "provenance": "Archived Live demonstrator export; original software version not attested.",
+      "licensed_excerpts_omitted": false
+    }
+  ]
+}

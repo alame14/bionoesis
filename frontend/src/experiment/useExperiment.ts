@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type { Capabilities, QueryRequest, QueryResult, StreamEvent } from "../contracts";
-import { live, PublicFailure } from "../providers/live";
-import { DeliveryFailure } from "../providers/types";
+import { useEffect, useReducer, useRef } from "react";
+import type { QueryRequest, QueryResult, StreamEvent } from "../contracts";
+import { DeliveryFailure, PublicFailure, ReplayFailure, type ExperimentProvider } from "../providers/types";
 import type { Progress } from "./phases";
 
 type Status = "Idle" | "Submitting" | "Running" | "Completed" | "No evidence" | "Failed" | "Cancellation requested"
@@ -11,6 +10,7 @@ type ServerError = Extract<StreamEvent, { type: "error" }>;
 type End =
   | { reason: "server_error"; event: ServerError }
   | { reason: "http_rejected"; httpStatus?: number; rejection?: PublicFailure["data"] }
+  | { reason: "replay_error"; message: string }
   | { reason: "cancelled_locally" | "transport_interrupted" | "missing_terminal" | "invalid_stream"; httpStatus?: number };
 type Timing = { ended_at: string; elapsed_seconds: number };
 export interface State {
@@ -26,7 +26,7 @@ function reduce(state: State, action: Action): State {
   if ("request" in action) return { ...initial, ...action, status: "Submitting" };
   if ("end" in action) {
     const { reason } = action.end;
-    const status = reason === "server_error" ? "Failed" : reason === "http_rejected" ? "Request rejected"
+    const status = reason === "server_error" || reason === "replay_error" ? "Failed" : reason === "http_rejected" ? "Request rejected"
       : reason === "cancelled_locally" ? "Cancelled locally" : "Interrupted";
     return { ...state, status, end: action.end };
   }
@@ -41,68 +41,12 @@ function reduce(state: State, action: Action): State {
       status: event.data.result.status === "completed" ? "Completed" : "No evidence" };
   }
 }
-type Availability = "Checking API" | "API available" | "API busy" | "API unavailable";
+type LiveAdmission = { canRun: () => boolean; settled: () => void };
+type Execution = { controller: AbortController; ended: boolean; finish: (end: End) => void };
 
-export function useExperiment(provider = live) {
+export function useExperiment(provider?: ExperimentProvider, live?: LiveAdmission) {
   const [state, dispatch] = useReducer(reduce, initial);
-  const [availability, availabilityChanged] = useState<Availability>("Checking API");
-  const [caps, setCaps] = useState<Capabilities>();
-  const [capsError, setCapsError] = useState(false);
-  const [epoch, setEpoch] = useState(0);
-  const execution = useRef<{ controller: AbortController; ended: boolean } | null>(null);
-  const admission = useRef(false);
-  const healthLost = useRef(false);
-  const generation = useRef(0);
-  const refresh = useCallback(() => {
-    generation.current++;
-    admission.current = false;
-    setCaps(undefined);
-    if (!healthLost.current) availabilityChanged("Checking API");
-    setEpoch(value => value + 1);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    const owner = generation.current;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function check() {
-      try {
-        const info = await provider.health(AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]));
-        if (active && owner === generation.current) {
-          healthLost.current = false;
-          availabilityChanged(info.busy ? "API busy" : "API available");
-          admission.current = !info.busy;
-        }
-      } catch {
-        if (active && owner === generation.current) {
-          healthLost.current = true;
-          setCaps(undefined);
-          availabilityChanged("API unavailable");
-          admission.current = false;
-        }
-      } finally { if (active && owner === generation.current) timer = setTimeout(check, 2000); }
-    }
-    void check();
-    return () => { active = false; clearTimeout(timer); controller.abort(); };
-  }, [provider, epoch]);
-  const unavailable = availability === "API unavailable";
-  useEffect(() => {
-    if (unavailable) return;
-    let active = true;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function load() {
-      try {
-        const data = await provider.capabilities(AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]));
-        if (active && !healthLost.current) { setCaps(data); setCapsError(!data.streaming.available); }
-      } catch {
-        if (active) { setCapsError(true); setCaps(undefined); timer = setTimeout(load, 5000); }
-      }
-    }
-    void load();
-    return () => { active = false; clearTimeout(timer); controller.abort(); };
-  }, [provider, epoch, unavailable]);
+  const execution = useRef<Execution | null>(null);
   useEffect(() => () => {
     const owner = execution.current;
     execution.current = null;
@@ -110,50 +54,57 @@ export function useExperiment(provider = live) {
   }, []);
 
   async function run(request: QueryRequest) {
-    if (execution.current || !admission.current || !caps?.streaming.available) return;
+    if (!provider || execution.current || (live && !live.canRun())) return;
     const controller = new AbortController();
-    const owner = { controller, ended: false };
-    execution.current = owner;
     const startedAt = performance.now();
-    const finish = (end: End) => {
-      owner.ended = true;
-      dispatch({ end: { ...end, ended_at: new Date().toISOString(),
-        elapsed_seconds: (performance.now() - startedAt) / 1000 } });
+    const owner: Execution = {
+      controller, ended: false,
+      finish(end) {
+        owner.ended = true;
+        dispatch({ end: { ...end, ended_at: new Date().toISOString(),
+          elapsed_seconds: (performance.now() - startedAt) / 1000 } });
+      },
     };
+    execution.current = owner;
     dispatch({ request, submittedAt: new Date().toISOString() });
     try {
       for await (const event of provider.execute(request, controller.signal)) {
         if (execution.current !== owner) return;
-        // A terminal delivered by the provider has already been validated through EOF.
-        if (event.type === "error") { finish({ reason: "server_error", event }); return; }
+        // Live confirms its terminal through EOF; Replay confirms the archive before playback.
+        if (event.type === "error") { owner.finish({ reason: "server_error", event }); return; }
         if (event.type === "completed") { owner.ended = true; dispatch({ event }); return; }
         controller.signal.throwIfAborted();
         dispatch({ event });
       }
       controller.signal.throwIfAborted();
-      finish({ reason: "missing_terminal" });
+      owner.finish({ reason: "missing_terminal" });
     } catch (error) {
       if (execution.current === owner && !owner.ended) {
         const httpStatus = error instanceof DeliveryFailure ? error.httpStatus : undefined;
-        if (controller.signal.aborted) finish({ reason: "cancelled_locally", httpStatus });
-        else if (error instanceof PublicFailure) finish({ reason: "http_rejected", httpStatus, rejection: error.data });
-        else finish({ reason: error instanceof DeliveryFailure ? error.reason : "transport_interrupted", httpStatus });
+        if (controller.signal.aborted) owner.finish({ reason: "cancelled_locally", httpStatus });
+        else if (error instanceof PublicFailure) owner.finish({ reason: "http_rejected", httpStatus, rejection: error.data });
+        else if (error instanceof ReplayFailure) owner.finish({ reason: "replay_error", message: error.message });
+        else owner.finish({ reason: error instanceof DeliveryFailure ? error.reason : "transport_interrupted", httpStatus });
       }
     } finally {
       if (execution.current === owner) {
         execution.current = null;
         controller.abort();
-        refresh();
+        live?.settled();
       }
     }
   }
   function stop() {
     const owner = execution.current;
     if (!owner || owner.ended || owner.controller.signal.aborted) return;
-    dispatch({ status: "Cancellation requested" });
+    if (live) dispatch({ status: "Cancellation requested" });
+    else {
+      // Detach a local playback even if its pending read settles after a new run.
+      execution.current = null;
+      owner.finish({ reason: "cancelled_locally" });
+    }
     owner.controller.abort();
   }
   const active = ["Submitting", "Running", "Cancellation requested"].includes(state.status);
-  return { state, availability, caps, capsError, run, stop, active,
-    ready: availability === "API available" && Boolean(caps?.streaming.available) && !active };
+  return { state, run, stop, active };
 }

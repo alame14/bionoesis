@@ -1,0 +1,123 @@
+{
+  "schema_version": "1.0",
+  "experiment_id": "3f993e7d-2c1d-46c0-a95b-bfa66cf84016",
+  "timestamp": "2026-12-11T10:39:38.879662+00:00",
+  "status": "completed",
+  "question": "What is the role of ANXA2 in fibrinolysis?",
+  "mode": "direct",
+  "protein": {
+    "input": "ANXA2",
+    "resolved": null
+  },
+  "configuration": {
+    "generation": {
+      "language": "en",
+      "timeout_seconds": 300,
+      "stream": true,
+      "think": false,
+      "num_predict": 1024
+    },
+    "documentary": null,
+    "structured": null,
+    "cache": {
+      "enabled": true,
+      "refresh": false,
+      "ttl_seconds": 604800,
+      "allow_stale": false,
+      "format_version": 1
+    },
+    "source_requests": null,
+    "prompt_budget_characters": null,
+    "budget_includes_language_instruction": null
+  },
+  "models": {
+    "generation": {
+      "requested": "qwen3.5:2b",
+      "reported": "qwen3.5:2b"
+    },
+    "embeddings": null
+  },
+  "retrieval": {
+    "structured": [],
+    "documentary": [],
+    "operations": [],
+    "deduplication": null,
+    "statistics": {
+      "documentary": null,
+      "structured": null
+    },
+    "omissions": {
+      "structured": null,
+      "documentary": null
+    }
+  },
+  "references": [],
+  "context": null,
+  "prompt": "Answer in English.\n\nYou are a biological knowledge assistant. Use your own knowledge only; no external knowledge or sources have been retrieved. Be clear about uncertainty and do not invent facts.\n\nProtein: ANXA2\nQuestion: What is the role of ANXA2 in fibrinolysis?\n\nAnswer:",
+  "answer": "Based on current biological knowledge, the role of **ANXA2 (Annexin A2)** in fibrinolysis is complex and context-dependent. Unlike many other platelet proteins that primarily inhibit fibrinolysis by acting as antifibrinolytic agents, ANXA2 exhibits a dual role: it can both inhibit and promote fibrinolysis depending on its cellular localization and the presence of specific co-factors.\n\nHere is a detailed breakdown of its functions regarding this process:\n\n1.  **Antifibrinolytic Activity (Inhibition)**\n    In many contexts, ANXA2 acts as an antifibrinolytic protein, helping to stabilize clots or maintain hemostasis. It achieves this through two main mechanisms:\n    *   **Membrane Anchoring:** ANXA2 binds to the cell membrane via a single transmembrane domain and uses lipid raft interactions (specifically with sterols) to anchor it to the endothelial surface. This positioning allows it to interact directly with fibrin, effectively sequestering thrombin and preventing it from activating the plasminogen to plasmin cascade, which is the final step in dissolving blood clots.\n    *   **Protein Interaction:** ANXA2 can bind to coagulation factors (such as tissue factor pathway inhibitor or thrombin) and prevent them from interacting with fibrin or other fibrinolysis inhibitors, thereby reducing the overall rate of clot breakdown.\n\n2.  **Promotion of Fibrinolysis (Activation)**\n    Conversely, under specific physiological conditions or in certain tissues (such as during wound healing or after myocardial infarction), ANXA2 facilitates the resolution of blood clots:\n    *   **Interaction with Plasmin:** While ANXA2 itself is not a direct activator of plasmin like ADAMTS-13 or uPA, it can interact with or modulate other fibrinolytic enzymes. It has been shown to bind plasminogen and increase its availability on the cell surface, thereby accelerating fibrinolysis.\n    *   **Regulation of Coagulation Factors:** In some studies, ANXA2 expression increases in response to thrombin signaling. This upregulation is often necessary for the platelets themselves to generate their own antifibrinolytic activity, but in other contexts, it acts as a bridge that helps the endothelial cells clear fibrin deposits, potentially preventing excessive clot persistence.\n    *   **Tissue Distribution:** ANXA2 levels vary significantly between tissues (e.g., higher in liver versus kidney or heart). Its role in fibrinolysis is likely regulated by tissue-specific isoforms and local concentrations of proteolytic enzymes.\n\n**Conclusion on Uncertainty:**\nIt is critical to note that ANXA2 does not function as a classic, universally inhibitory antifibrinolytic protein like ADAMTS-13 (which is well-documented). Its effect on fibrinolysis is not binary; it can depend entirely on:\n*   Whether the protein is anchored to the surface or secreted.\n*   The concentration and type of thrombin present.\n*   The specific cell type in question.\n\nTherefore, while ANXA2 possesses antifibrinolytic capabilities that help stop clots from forming or spreading, it also has significant capacity to promote clot breakdown depending on the cellular environment.",
+  "metrics": {
+    "pipeline_duration_seconds": 103.3388136399999,
+    "preflight_duration_seconds": 0.014425978999952349,
+    "time_to_first_response_seconds": 6.9045695019999584,
+    "generation": {
+      "total_duration_seconds": 103.309855802,
+      "load_duration_seconds": 4.658952952,
+      "prompt_eval_duration_seconds": 2.233472,
+      "prompt_eval_count": 75,
+      "eval_duration_seconds": 96.413702,
+      "eval_count": 689,
+      "tokens_per_second": 7.146287153251309,
+      "done_reason": "stop",
+      "time_to_first_token_seconds": 6.899608678999812
+    },
+    "stage_durations_seconds": {
+      "protein_resolution": null,
+      "structured_requests": null,
+      "structured_parsing": null,
+      "document_retrieval": null,
+      "document_search_requests": null,
+      "document_full_text_requests": null,
+      "document_preparation": null,
+      "chunking": null,
+      "embedding_model_loading": null,
+      "passage_embeddings": null,
+      "query_embedding": null,
+      "semantic_selection": null,
+      "context_selection": null,
+      "context_and_prompt_building": 0.00012188299979243311,
+      "generation_call": 103.33438589700017,
+      "document_deduplication": null,
+      "embedding_identity_resolution": null,
+      "embedding_loaded_verification": null
+    },
+    "cache": {
+      "counters": {},
+      "durations_seconds": {
+        "lookup": null,
+        "write": null,
+        "clear": null
+      },
+      "stale_entries_used": 0,
+      "avoided": {
+        "http_requests": 0,
+        "passage_encodings": 0,
+        "query_encodings": 0,
+        "embedding_model_loads": 0
+      },
+      "estimated_saved_duration_seconds": null
+    },
+    "retry_wait_duration_seconds": null,
+    "memory": {
+      "scope": "current_python_process_rss_snapshots",
+      "python_rss_max_observed_bytes": 83382272
+    },
+    "context_characters": null,
+    "prompt_characters": 274,
+    "hybrid_prompt_characters": null
+  },
+  "degradation": {
+    "active": false,
+    "events": []
+  },
+  "warnings": []
+}

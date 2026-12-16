@@ -1,13 +1,8 @@
 import { z } from "zod";
-import { capabilities, errorResponse, health, type ErrorResponse, type QueryRequest } from "../contracts";
+import { capabilities, errorResponse, health, type QueryRequest } from "../contracts";
 import { readExperiment } from "./ndjson";
-import { DeliveryFailure, type ExperimentProvider } from "./types";
-
-export class PublicFailure extends DeliveryFailure {
-  constructor(status: number, readonly data: ErrorResponse) {
-    super("http_rejected", `HTTP rejection ${status}`, status);
-  }
-}
+import { DeliveryFailure, PublicFailure, type LiveProvider } from "./types";
+export { PublicFailure } from "./types";
 
 async function discover<T>(path: string, schema: z.ZodType<T>, signal: AbortSignal) {
   const response = await fetch(`/api/v1/${path}`, { signal, cache: "no-store", redirect: "error" });
@@ -41,7 +36,4 @@ export const live = {
       throw new DeliveryFailure("transport_interrupted", "Experiment connection was interrupted.", 200);
     }
   },
-} satisfies ExperimentProvider & {
-  health(signal: AbortSignal): Promise<z.infer<typeof health>>;
-  capabilities(signal: AbortSignal): Promise<z.infer<typeof capabilities>>;
-};
+} satisfies LiveProvider;

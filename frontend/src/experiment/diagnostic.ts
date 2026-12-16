@@ -108,7 +108,7 @@ const diagnostic = z.strictObject({
 
 export function buildDiagnostic(state: State) {
   const { request, started, end, submittedAt, progress, chunks, text } = state;
-  if (!request || !end || !submittedAt || state.result) return undefined;
+  if (!request || !end || end.reason === "replay_error" || !submittedAt || state.result) return undefined;
   const serverError = end.reason === "server_error" ? end.event : undefined;
   const error = serverError?.data ?? (end.reason === "http_rejected" ? end.rejection : undefined);
   const rejectionId = z.uuid().safeParse(error?.experiment_id);
@@ -150,7 +150,7 @@ const interruptions = {
   invalid_stream: "Experiment stream was invalid or truncated.",
 };
 export function describeEnd(end?: State["end"]) {
-  if (!end) return undefined;
+  if (!end || end.reason === "replay_error") return undefined;
   if (end.reason !== "server_error" && end.reason !== "http_rejected") return interruptions[end.reason];
   const data = end.reason === "server_error" ? end.event.data : end.rejection;
   const status = end.reason === "server_error" ? end.event.data.http_status : end.httpStatus;

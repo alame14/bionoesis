@@ -4,12 +4,13 @@ export const phases = ["Preparation", "Knowledge retrieval", "Semantic processin
 const tabs = ["Structured knowledge", "Documents", "Context & prompt", "Metrics"] as const;
 export type Tab = typeof tabs[number];
 
-export function Header({ status }: { status: string }) {
+export function Header({ status, replay }: { status: string; replay?: boolean }) {
   return <header><svg aria-hidden="true" width="48" height="48" viewBox="0 0 48 48" fill="#6ee7dc" stroke="#6ee7dc">
     <path d="M5 23 22 17 32 30 43 23 M22 17 26 5 M32 30 19 43" fill="none" strokeWidth="2"/>
     {[[5,23],[22,17],[32,30],[43,23],[26,5],[19,43]].map(([x,y]) => <circle key={x} cx={x} cy={y} r="3.5"/>)}
   </svg><div className="brand"><h1>BioNoesis</h1>Biological Knowledge Explorer</div>
-    <span className="badge">Live</span><span role="status" title="BioNoesis process and worker availability only">{status}</span>
+    <span className="badge">{replay ? "Replay" : "Live"}</span>
+    <span role="status" title={replay ? undefined : "BioNoesis process and worker availability only"}>{status}</span>
     <a href="https://github.com/alame14/bionoesis" target="_blank" rel="noopener noreferrer">GitHub ↗</a></header>;
 }
 

@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { useExperiment } from "../src/experiment/useExperiment";
+import { useLiveExperiment } from "../src/experiment/useLiveExperiment";
 import { capabilities, type StreamEvent } from "../src/contracts";
 import { initial } from "../src/components/ExperimentForm";
 import direct from "./fixtures/direct.json";
@@ -23,7 +23,7 @@ test.each([true, false])("Stop owns only the browser stream, before started=%s",
     });
   });
   const provider = { health: probe, capabilities: async () => caps, execute };
-  const { result, unmount } = renderHook(() => useExperiment(provider));
+  const { result, unmount } = renderHook(() => useLiveExperiment(provider));
   await waitFor(() => expect(result.current.ready).toBe(true));
   act(() => { void result.current.run(initial); void result.current.run(initial); });
   await waitFor(() => expect(result.current.state.status).toBe(early ? "Submitting" : "Running"));
@@ -51,7 +51,7 @@ test("health polling recovers from downtime without readmitting against stale ca
     });
     const execute = vi.fn(async function* () { yield* []; });
     const provider = { health, capabilities, execute };
-    const { result, unmount } = renderHook(() => useExperiment(provider));
+    const { result, unmount } = renderHook(() => useLiveExperiment(provider));
     await act(async () => {});
     expect(result.current.ready).toBe(true);
     await act(() => vi.advanceTimersByTimeAsync(2000));
@@ -88,7 +88,7 @@ test("a Stop during iterator cleanup cannot replace a validated terminal", async
   });
   const provider = { execute, capabilities: async () => caps,
     health: async () => ({ status: "ok" as const, busy: false, version: "test" }) };
-  const { result } = renderHook(() => useExperiment(provider));
+  const { result } = renderHook(() => useLiveExperiment(provider));
   await waitFor(() => expect(result.current.ready).toBe(true));
   act(() => { void result.current.run(initial); });
   await waitFor(() => expect(result.current.state.status).toBe("Failed"));
