@@ -35,13 +35,6 @@ htmlcov/
 .env.*
 !.env.example
 
-# AI development tools
-AGENTS.md
-.opencode/
-opencode.json
-opencode.jsonc
-sources/
-
 # Logs
 *.log
 
