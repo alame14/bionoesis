@@ -32,10 +32,13 @@ button { border: 1px solid #b6c4cf; border-radius: .4rem; padding: .4rem .65rem;
 button:disabled { opacity: .6; cursor: default; }
 :focus-visible { outline: 3px solid #1279ab; outline-offset: 3px; }
 summary { background: #edf2f6; padding: .45rem .65rem; border-radius: .35rem; }
-.phases, .stats { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: .45rem; }
-.phases { margin: .75rem 0; }
+.phases, .stats, .effective-config { display: grid; gap: .45rem; }
+.phases { grid-template-columns: repeat(5, minmax(0,1fr)); margin: .75rem 0; }
+.stats, .effective-config { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
 .phases > div { background: #edf2f6; border-radius: .4rem; padding: .8rem .35rem; text-align: center; font-weight: 600; }
-.stats dt { font-weight: 650; } .stats > div { padding-left: .5rem; border-left: 2px solid #dce4ec; }
+.stats dt, .effective-config dt { font-weight: 650; }
+.stats > div, .effective-config > div { padding-left: .5rem; border-left: 2px solid #dce4ec; }
+.effective-config { margin-bottom: .75rem; }
 .empty { padding: 2.5rem 1rem; text-align: center; color: #415774; }
 .tabbar, [role=tablist] { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
 .tabbar { justify-content: space-between; border-bottom: 1px solid #dce4ec; }
@@ -43,11 +46,16 @@ summary { background: #edf2f6; padding: .45rem .65rem; border-radius: .35rem; }
 [aria-selected=true] { border-color: #0f766e; font-weight: 650; }
 [role=tabpanel] { padding-top: 1rem; } .populated { min-height: 20rem; }
 pre, .verbatim { white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer-markdown { max-width: 90ch; }
+.answer-markdown > * { margin-block: .6rem; }
+.answer-markdown :is(ul, ol) { padding-inline-start: 1.5rem; }
+.answer-markdown pre { background: #edf2f6; padding: .65rem; border-radius: .35rem; }
 footer { padding: .5rem 1.5rem; }
 .notice { background: #fff7df; border-color: #ba8a28; }
+.notice ul { margin: .35rem 0 0; padding-inline-start: 1.5rem; }
 .error { background: #fff0ef; border-color: #b54644; }
 .evidence { margin: .6rem 0; padding: 1rem; border: 1px solid #dce4ec; border-left: .25rem solid #0f766e; border-radius: .4rem; }
 .evidence p, .evidence details, [role=tabpanel] details { margin: .5rem 0; }
 .verbatim { max-width: 90ch; }
 @media (max-width: 55rem) { main { grid-template-columns: 1fr; } }
-@media (max-width: 40rem) { .stats, .phases { grid-template-columns: repeat(2, minmax(0,1fr)); } header { gap: .7rem; } }
+@media (max-width: 40rem) { .phases { grid-template-columns: repeat(2, minmax(0,1fr)); } header { gap: .7rem; } }

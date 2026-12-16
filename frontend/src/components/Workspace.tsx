@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 
 export const phases = ["Preparation", "Knowledge retrieval", "Semantic processing", "Context construction", "Generation"] as const;
-export const metricLabels = ["Pipeline duration", "First token", "Generated tokens", "Structured evidence", "Documentary evidence"];
 const tabs = ["Structured knowledge", "Documents", "Context & prompt", "Metrics"] as const;
 export type Tab = typeof tabs[number];
 

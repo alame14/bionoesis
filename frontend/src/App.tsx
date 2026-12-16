@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ExperimentForm, initial } from "./components/ExperimentForm";
 import { Header } from "./components/Workspace";
+import { GeneratedAnswer } from "./components/GeneratedAnswer";
 import { Notices, Overview, ResultInspector, SummaryMetrics } from "./components/Results";
 import { Pipeline } from "./components/Pipeline";
 import { useExperiment } from "./experiment/useExperiment";
@@ -19,7 +20,7 @@ export default function App() {
       <Pipeline progress={state.progress} mode={state.request?.mode} ended={!!state.request && !active} />
       <Notices result={state.result} failure={describeEnd(state.end)} interrupted={!!state.end} hasPartialText={state.text.length > 0} />
       <section className="card"><h3>Generated answer</h3>{state.request
-        ? <p className="verbatim">{state.result?.answer ?? state.text}</p>
+        ? <GeneratedAnswer finalAnswer={state.result?.answer} provisionalText={state.text} />
         : <p className="empty">Run an experiment to generate an answer.<br/>Generated content is not verified scientific evidence.</p>}</section>
       <SummaryMetrics result={state.result} clientElapsed={state.end?.elapsed_seconds} />
       <ResultInspector result={state.result} state={state} />

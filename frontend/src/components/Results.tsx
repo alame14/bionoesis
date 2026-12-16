@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { QueryRequest, QueryResult } from "../contracts";
 import { buildDiagnostic } from "../experiment/diagnostic";
 import type { State } from "../experiment/useExperiment";
-import { Inspector, metricLabels, type Tab } from "./Workspace";
+import { Inspector, type Tab } from "./Workspace";
 
 function SourceLink({ url, children }: { url: string; children: ReactNode }) {
   let link: URL;
@@ -29,25 +29,36 @@ export function Notices({ result, failure, interrupted, hasPartialText = false }
   if (result?.status === "no_evidence") notes.push("No evidence was selected. No answer was generated.");
   if (result?.degradation.active) notes.push("Degraded result: see the recorded events in Metrics.");
   for (const warning of result?.warnings ?? []) {
-    const description = { token_limit: "Generation token limit reached", empty_answer: "Generation returned an empty answer" }[warning.code];
-    notes.push(`${description ?? warning.code}${warning.source ? ` · ${warning.source}` : ""}`);
+    const description = warning.code === "token_limit" ? "Generation token limit reached"
+      : warning.code === "empty_answer" ? "Generation returned an empty answer" : warning.code;
+    notes.push(`${description}${warning.source ? ` · ${warning.source}` : ""}`);
   }
   if (interrupted) notes.push(hasPartialText ? "The answer shown is partial and provisional." : "No final answer was received.");
   return <>{failure && <div role="alert" className="card error">{failure}</div>}
-    {notes.length > 0 && <aside className="card notice" aria-label="Experiment notes">{notes.map((note,i) => <p key={i}>{note}</p>)}</aside>}</>;
+    {notes.length > 0 && <aside className="card notice" aria-labelledby="experiment-notes">
+      <h3 id="experiment-notes">Experiment notes</h3>
+      <ul>{notes.map((note, i) => <li key={i}>{note}</li>)}</ul>
+    </aside>}</>;
 }
 
 export function SummaryMetrics({ result, clientElapsed }: { result?: QueryResult; clientElapsed?: number }) {
   const generation = result?.metrics.generation;
   const seconds = (value: number | null | undefined) => value == null ? "Unavailable" : `${value} s`;
-  const values = result ? [seconds(result.metrics.pipeline_duration_seconds),
-    generation ? seconds(generation.time_to_first_token_seconds) : "Not applicable",
-    generation ? generation.eval_count ?? "Unavailable" : "Not applicable",
-    result.retrieval.structured.length, result.retrieval.documentary.length] : [];
-  const explanations = ["Excludes preflight", "From the Ollama client, not browser latency", "Ollama output evaluation count",
-    "Selected annotations", "Selected passages"];
-  return <dl className="card stats">{metricLabels.map((label, i) => <div key={label} title={explanations[i]}>
-    <dt>{label}</dt><dd>{values[i] ?? "—"}</dd></div>)}{clientElapsed != null &&
+  const rate = generation?.tokens_per_second;
+  const throughput = rate == null ? "Unavailable"
+    : `${rate > 0 && rate < 0.01 ? "<0.01" : rate.toLocaleString("en", { maximumFractionDigits: 2 })} tokens/s`;
+  const entries = [
+    ["Generation throughput", "Ollama output tokens per second of evaluation, not end-to-end speed",
+      generation ? throughput : "Not applicable"],
+    ["Pipeline duration", "Excludes preflight", seconds(result?.metrics.pipeline_duration_seconds)],
+    ["First token", "From the Ollama client, not browser latency",
+      generation ? seconds(generation.time_to_first_token_seconds) : "Not applicable"],
+    ["Generated tokens", "Ollama output evaluation count", generation ? generation.eval_count ?? "Unavailable" : "Not applicable"],
+    ["Structured evidence", "Selected annotations", result?.retrieval.structured.length],
+    ["Documentary evidence", "Selected passages", result?.retrieval.documentary.length],
+  ] as const;
+  return <dl className="card stats">{entries.map(([label, explanation, value]) => <div key={label} title={explanation}>
+    <dt>{label}</dt><dd>{result ? value : "—"}</dd></div>)}{clientElapsed != null &&
       <div title="Browser submission to locally observed end"><dt>Client elapsed time</dt><dd>{clientElapsed.toFixed(2)} s</dd></div>}
   </dl>;
 }
@@ -87,10 +98,27 @@ function Evidence({ result, documentary }: { result: QueryResult; documentary: b
 }
 function MetricDetails({ result }: { result: QueryResult }) {
   const { metrics } = result;
-  return <><p>Stage durations are inclusive and can overlap. Times are in seconds. Null means no measurement.</p>
+  const { generation, documentary } = result.configuration;
+  const model = result.models.generation;
+  const language = { en: "English", fr: "French", auto: "Same as the question" }[generation.language];
+  return <><h4>Effective configuration</h4>
+    <dl className="effective-config">
+      <div><dt>Mode</dt><dd className="capitalize">{result.mode}</dd></div>
+      <div><dt>Requested model</dt><dd>{model.requested}</dd></div>
+      <div><dt>Reported model</dt><dd>{metrics.generation ? model.reported ?? "Unavailable" : "Not applicable"}</dd></div>
+      <div><dt>Language instruction</dt><dd>{language} (not guaranteed)</dd></div>
+      <div><dt>Max tokens (num_predict)</dt><dd>{generation.num_predict}</dd></div>
+      {documentary ? <>
+        <div><dt>Publication limit</dt><dd>{documentary.limit}</dd></div>
+        <div><dt>Top passages (top_k)</dt><dd>{documentary.top_k}</dd></div>
+        <div><dt>Document content</dt><dd>{documentary.abstracts_only ? "Abstracts only" : "Full text preferred"}</dd></div>
+      </> : <div><dt>Documentary options</dt><dd>Not applicable</dd></div>}
+    </dl>
+    <Details label="Full configuration (JSON)" data={result.configuration} />
+    <h4>Measurements</h4>
+    <p>Stage durations are inclusive and can overlap. Times are in seconds. Null means no measurement.</p>
     <p>Maximum observed RSS from snapshots of the current Python process: {metrics.memory.python_rss_max_observed_bytes == null
       ? "Unavailable" : `${metrics.memory.python_rss_max_observed_bytes} bytes`}. This excludes Ollama and GPU memory.</p>
-    <Details label="Effective configuration" data={result.configuration} />
     <Details label="Models and embedding provenance" data={result.models} />
     <Details label="Pipeline, stages, generation and cache" data={metrics} />
     <Details label="Retrieval statistics, operations and omissions" data={{ statistics: result.retrieval.statistics,

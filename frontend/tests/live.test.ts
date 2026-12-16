@@ -61,3 +61,16 @@ test("rejects an HTML response even after HTTP 200", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html/>")));
   await expect(collect()).rejects.toThrow("Expected an HTTP 200 NDJSON");
 });
+
+test("sends the nine requested options as JSON without client rewrites", async () => {
+  const payload = queryRequest.parse({ protein: "TEST", question: " Synthetic question? ", mode: "hybrid",
+    model: "alternate-model", language: "fr", max_tokens: 96, limit: 3, top_k: 2, abstracts_only: true });
+  const post = vi.fn().mockResolvedValue(Response.json({ ...failure.data, experiment_id: null }, { status: 422 }));
+  vi.stubGlobal("fetch", post);
+  const { signal } = new AbortController();
+  await expect(live.execute(payload, signal).next()).rejects.toThrow("HTTP rejection 422");
+  expect(post).toHaveBeenCalledExactlyOnceWith("/api/v1/query/stream", {
+    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+    body: JSON.stringify(payload), signal, redirect: "error",
+  });
+});
