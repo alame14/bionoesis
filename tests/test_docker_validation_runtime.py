@@ -337,8 +337,11 @@ def test_stable_image_tags_reused_and_nominal_images_untouched(workspace, monkey
     ops = runtime.Docker(workspace, runtime.Evidence(workspace.root), cli.DEFAULT_URL, None, runner=commands)
     monkeypatch.setattr(ops, "inspect", lambda kind, tag: {"Id": tag.rsplit(":", 1)[1] + "-id"})
     ops.images(inputs, False, True, lambda: pytest.fail("No construction required"))
-    assert not any("build" in call for call in calls)
-    assert all("bionoesis:0.1.4" not in call and "bionoesis-test:0.1.4" not in call for call in calls)
+    owner = workspace.data["owner"][:16]
+    assert calls == [
+        ["docker", "image", "ls", "--quiet", "--filter", f"reference=bionoesis-validation-{owner}:{role}"]
+        for role in ("runtime", "tests")
+    ]
     with pytest.raises(runtime.Incomplete, match="outdated"):
         ops.images({"runtime": {"source": "changed"}}, False, False, lambda: None)
 

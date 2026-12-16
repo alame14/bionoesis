@@ -51,8 +51,8 @@ def test_validation_tooling_only_in_test_image():
 
 def test_nominal_compose_defaults_preserved_with_validation_parameters():
     compose = (ROOT / "compose.yaml").read_text()
-    assert compose.count('${BIONOESIS_RUNTIME_IMAGE:-bionoesis:0.1.4}') == 2
-    assert '${BIONOESIS_TEST_IMAGE:-bionoesis-test:0.1.4}' in compose
+    assert compose.count('${BIONOESIS_RUNTIME_IMAGE:-bionoesis:0.1.5}') == 2
+    assert '${BIONOESIS_TEST_IMAGE:-bionoesis-test:0.1.5}' in compose
     assert '"127.0.0.1:8000:8000"' in compose
     assert "io.bionoesis.validation.owner:" in compose
 

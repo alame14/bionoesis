@@ -5,7 +5,8 @@ def test_openapi_contract(client, pipeline):
     response = client.get("/openapi.json")
     assert response.status_code == 200
     schema = response.json()
-    assert schema["info"]["version"] == "0.1.4"
+    assert schema["info"]["version"] == "0.1.5"
+    assert client.get("/api/v1/capabilities").json()["software_version"] == schema["info"]["version"]
     for path in ("health", "capabilities", "query"):
         assert "/api/v1/" + path in schema["paths"]
     query = schema["paths"]["/api/v1/query"]["post"]

@@ -4,7 +4,7 @@ The web demonstrator provides a local Live workspace and a separate static
 Replay build. The interface is in English, independently of the requested answer
 language.
 
-## Start the demonstrator
+## Start Live
 
 ### Docker
 
@@ -44,6 +44,17 @@ development setup, not an additional production server.
 
 ### Static Replay under `/bionoesis/`
 
+Replay plays eight recorded ANXA2 experiments: Direct, Document, Graph and
+Hybrid for each of the fibrinolysis and angiogenesis questions. It needs no API,
+models or live source retrieval. Six downloadable results are byte-identical to
+the recorded exports. The angiogenesis Document and Hybrid copies omit some
+excerpts for licensing reasons. The interface marks those recordings; the
+displayed evidence, context and prompt differ from the originals sent to the
+model. All metrics, including prompt and context counts, are from the original
+experiments. Playback speed is simulated and is not an inference measurement.
+See **Source attributions and licences** in Replay or
+[the catalogue attributions](../frontend/public/replay/ATTRIBUTIONS.md).
+
 With the project's frontend dependencies installed, build Replay from the
 repository root:
 
@@ -73,9 +84,27 @@ switch mechanism if available, without changing any other site content. Verify
 the public `/bionoesis/` URL, reload, playback, catalogue and attributions. To
 roll back, restore the previous directory as a unit (HTML, assets and catalogue)
 and verify the URL again. Do not copy the repository, the Live distribution or
-private experiment files to the host.
+private experiment files to the host. Share the verified Replay URL, not the
+local Live endpoint or unapproved exports.
 
-## Run an experiment
+## Manual release checklist
+
+- **Live:** on loopback, run one representative experiment (for example
+  ANXA2 — Fibrinolysis, Direct). Check streaming, the final answer, metrics and
+  the JSON download.
+- **Replay:** with the backend stopped, play a recording in each of the four
+  modes. Stop one playback and start it again from the beginning. Check that the
+  browser makes no `/api/` requests.
+- **Replay error and measurements:** in a local preview, temporarily block a
+  recording request in browser developer tools. Check that playback reports an
+  error and can be retried after unblocking. Verify that recorded measurements
+  are distinct from playback timing and that an excerpt-omission notice explains
+  the original counts on a marked recording.
+- **After publication:** open the public `/bionoesis/` URL in a fresh browser
+  session, reload, and confirm assets, catalogue, playback and attributions load
+  without an API. Restore the backup if any check fails.
+
+## Run a Live experiment
 
 1. Select a question preset or enter a custom question and protein identifier.
 2. Select Direct, Document, Graph or Hybrid and the generation options.
@@ -113,7 +142,7 @@ configuration, prompt, answer and metrics. It is distinct from CLI export 1.3.
 
 ## Interruptions and diagnostics
 
-**Stop** requests cancellation of the current browser experiment. Cancellation
+In Live, **Stop** requests cancellation of the current browser experiment. Cancellation
 is cooperative: the server can remain busy while work and resource cleanup finish.
 It does not guarantee immediate termination of Ollama computation. Do not start
 another experiment while the API is still busy.
@@ -128,9 +157,11 @@ before removing the container. Keep exports and logs private.
 The availability indicator reports API process liveness and busy state. It does
 not establish that Ollama, models or external knowledge services are ready.
 
+Replay stop and retry are local to the browser. Replay has no server diagnostics.
+
 ## Limitations
 
-- Local, unauthenticated service; do not expose it publicly.
+- Live is a local, unauthenticated service; do not expose it publicly.
 - One active experiment per API process; no coordination with independent CLI
   processes or other Ollama clients.
 - Monitor available memory on constrained hosts. The application does not enforce
@@ -138,4 +169,5 @@ not establish that Ollama, models or external knowledge services are ready.
 - The selected answer language is a generation instruction, not a guarantee.
   A French request can produce English output even with a correctly constructed prompt.
 - Scientific accuracy and citation fidelity are not guaranteed. Graph mode uses
-  structured UniProt annotations, not an RDF graph.
+  structured UniProt annotations, not an RDF graph. The Replay catalogue is a
+  demonstration, not a scientific corpus or a controlled comparison of modes.

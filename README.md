@@ -81,9 +81,14 @@ build the image and prepare the embedding volume.
 
 ## Usage
 
-- **Web:** open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) after starting the
+- **Live web:** open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) after starting the
   compiled demonstrator (included in the Docker image). See the [web guide](docs/WEB.md)
-  for native setup and usage. Live execution only; Replay is not yet available.
+  for native setup and usage.
+- **Static Replay:** preview or host the [separate build under `/bionoesis/`](docs/WEB.md#static-replay-under-bionoesis).
+  It plays eight ANXA2 recordings without a backend: four modes each for fibrinolysis
+  and angiogenesis. Six recordings are unchanged; two omit licensed excerpts and
+  keep the original measurements even though the displayed context differs. See
+  the [source attributions](frontend/public/replay/ATTRIBUTIONS.md).
 - **CLI:** run the following command from the prepared native environment:
 
   ```bash
@@ -94,7 +99,8 @@ build the image and prepare the embedding volume.
 - **REST API:** start `python src/server.py` or the Docker deployment, then open
   [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for OpenAPI documentation.
 
-The web demonstrator and API are local and unauthenticated. Do not expose them publicly.
+Live and the API are local and unauthenticated. Share the static Replay site rather
+than exposing Live or sharing private archives.
 
 ## Documentation
 
