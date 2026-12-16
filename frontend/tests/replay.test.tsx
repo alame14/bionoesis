@@ -247,7 +247,10 @@ test("labels the affected recording and explains omissions before and after play
   const selector = screen.getByRole("combobox", { name: "Recorded experiment" });
   const notice = /Some excerpts were removed for source licensing reasons/;
   expect(screen.queryByText(notice)).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Source attributions and licences" })).toHaveAttribute("href", `${root}ATTRIBUTIONS.md`);
+  const attributions = screen.getByRole("link", { name: "Source attributions and licences" });
+  expect(attributions).toHaveAttribute("href", `${root}ATTRIBUTIONS.md`);
+  expect(attributions).toHaveAttribute("target", "_blank");
+  expect(attributions).toHaveAttribute("rel", "noopener noreferrer");
   expect(screen.getByRole("option", { name: /Excerpts omitted/ })).toHaveValue(affected.experiment_id);
   fireEvent.change(selector, { target: { value: affected.experiment_id } });
   expect(screen.getByText(notice)).toHaveTextContent("All measurements, including prompt and context counts, are original.");

@@ -47,7 +47,7 @@ function ReplaySession({ source, catalogue, entry, select }: {
     controls={<section className="card config" aria-label="Replay catalogue">
       <h2>Recorded experiments</h2>
       <p>Replay does not run inference or retrieve scientific sources.</p>
-      <a href={source.attributionsUrl}>Source attributions and licences</a>
+      <a href={source.attributionsUrl} target="_blank" rel="noopener noreferrer">Source attributions and licences</a>
       {catalogue && "error" in catalogue && <p role="alert">{catalogue.error}</p>}
       {entry && catalogue && "entries" in catalogue && <>
         <label>Recorded experiment<select disabled={active} value={entry.experiment_id} onChange={event => select(event.target.value)}>

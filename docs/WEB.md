@@ -1,9 +1,8 @@
 # Web demonstrator
 
-The web demonstrator is a local interactive workspace for running and inspecting
-BioNoesis experiments. Version 0.1.4 supports Live execution; recorded Replay
-experiments are not yet available. The interface is in English, independently
-of the requested answer language.
+The web demonstrator provides a local Live workspace and a separate static
+Replay build. The interface is in English, independently of the requested answer
+language.
 
 ## Start the demonstrator
 
@@ -42,6 +41,39 @@ For frontend development, start the native API and run `npm run dev` from
 `frontend/` in a separate terminal. Open `http://127.0.0.1:5173/`; the Vite
 development server proxies API requests to the native server. This is a
 development setup, not an additional production server.
+
+### Static Replay under `/bionoesis/`
+
+With the project's frontend dependencies installed, build Replay from the
+repository root:
+
+```bash
+npm --prefix frontend run build:replay
+```
+
+The output is `frontend/build/replay/`. It does not replace the Live output in
+`frontend/dist/`. With no backend running, use the existing Vite preview
+command from `frontend/`:
+
+```bash
+./node_modules/.bin/vite preview --mode replay
+```
+
+Open `http://127.0.0.1:4173/bionoesis/`. Play a recording, reload the page at that
+URL and check in the browser's network panel that assets and `replay/` files load
+under `/bionoesis/`, with no requests to `/api/`. Stop preview with Ctrl+C.
+Preview is a local check, not a production server.
+
+To publish manually, first check available space against the host's 100 MB quota
+and keep a backup of the current `/bionoesis/` directory, including its assets and
+catalogue. Upload only the **contents** of `frontend/build/replay/` into a staging
+directory for `/bionoesis/`: `index.html`, `assets/` and `replay/` (eight
+recordings, `manifest.json` and `ATTRIBUTIONS.md`). Use the host's directory
+switch mechanism if available, without changing any other site content. Verify
+the public `/bionoesis/` URL, reload, playback, catalogue and attributions. To
+roll back, restore the previous directory as a unit (HTML, assets and catalogue)
+and verify the URL again. Do not copy the repository, the Live distribution or
+private experiment files to the host.
 
 ## Run an experiment
 

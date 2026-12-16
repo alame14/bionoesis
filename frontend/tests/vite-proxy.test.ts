@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer as createHttpServer, type Server, type ServerResponse } from "node:http";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { createServer as createViteServer, type ViteDevServer } from "vite";
-import config from "../vite.config";
+import { liveConfig as config } from "../vite.config";
 import { queryRequest } from "../src/contracts";
 import { live } from "../src/providers/live";
 import fixture from "./fixtures/direct.json";
