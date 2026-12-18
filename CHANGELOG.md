@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## 0.1.5 (pending release)
+## [0.1.5] - 2026-12-18
 
 ### Added
 
@@ -15,12 +15,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Source attributions and notices for the two recordings with licensed excerpts
   omitted. Replay preserves original measurements and distinguishes them from
   simulated delivery timing.
+- Shared Live and Replay result workspace, with local playback interruption
+  and restart for recorded experiments.
 - Manual procedures for static publication, verification and rollback.
 
 ### Changed
 
 - Final web answers use safe Markdown rendering; provisional text remains plain
-  and result exports are unchanged.
+  and result schemas are unchanged.
 - The web workspace highlights measured generation throughput and makes the
   effective configuration and experiment warnings easier to inspect.
 - API software version, frontend package version and default Compose tags are
@@ -97,7 +99,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Semantic passage selection using multilingual E5 embeddings and hybrid context construction.
 - Source references, execution metrics and exploratory comparison of the four modes.
 
-[Unreleased]: https://github.com/alame14/bionoesis/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/alame14/bionoesis/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/alame14/bionoesis/releases/tag/v0.1.5
 [0.1.4]: https://github.com/alame14/bionoesis/releases/tag/v0.1.4
 [0.1.3]: https://github.com/alame14/bionoesis/releases/tag/v0.1.3
 [0.1.2]: https://github.com/alame14/bionoesis/releases/tag/v0.1.2

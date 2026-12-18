@@ -2,8 +2,9 @@
 
 ## Qualified release scope
 
-The runtime image includes the compiled web demonstrator and the REST API.
-For the v0.1.4 qualification results, see
+The runtime image includes the compiled Live web demonstrator and the REST API.
+The static Replay distribution is built and hosted separately.
+For release-specific qualification results, see
 [container validation](CONTAINER_VALIDATION.md#status-and-scope). These observations cover
 Linux/CPU, not every host or fresh installation.
 

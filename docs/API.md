@@ -179,7 +179,7 @@ There is no cache-maintenance HTTP endpoint and no automatic result persistence.
 
 ## Result contract and experimental export mapping
 
-Versions are independent: application `0.1.4`, HTTP API `1`, public result `1.0`,
+Versions are independent: application `0.1.5`, HTTP API `1`, public result `1.0`,
 experimental export `1.3`.
 
 The response envelope contains `api_version`, `delivery.provider: "live"`, and
@@ -221,16 +221,20 @@ a technical error. Authorized degraded operation remains a functional result wit
 `degradation.active` and warning codes. A technical failure never becomes an empty
 search or silently changes retrieval mode.
 
-Future Replay consumers can use the same public result schema with a different
-delivery provider. Recorded execution metrics must remain distinct from future
-simulated playback timings. No Replay implementation or export converter is
-provided in this version.
+The static Replay demonstrator uses the same public result schema with
+`delivery.provider: "replay"` in the browser completion event. It reads a same-origin
+recorded-result catalogue without calling the API. Recorded execution metrics
+remain distinct from simulated playback timings. Two catalogue results omit
+licensed excerpts from evidence, context and prompt while preserving original
+measurements. This is not a server-side Replay endpoint or a CLI export
+converter. See the [web guide](WEB.md#static-replay-under-bionoesis).
 
 ### Incomplete web experiments
 
-The web demonstrator exports completed results (including `no_evidence`) as the
-unchanged public result JSON 1.0. **Download diagnostic JSON** is available for an
-incomplete submission or stream. It is built in the browser in the separate
+The Live web demonstrator exports completed results (including `no_evidence`) as
+public result JSON 1.0. Replay exports its displayed catalogue result in the
+same schema and does not produce server diagnostics. In Live,
+**Download diagnostic JSON** is available for an incomplete submission or stream. It is built in the browser in the separate
 `bionoesis.web-diagnostic` format, `format_version: "1.0"`:
 
 - `submitted_request`: the submitted question, mode, protein and options, not

@@ -1,8 +1,10 @@
 # Web demonstrator
 
 The web demonstrator provides a local Live workspace and a separate static
-Replay build. The interface is in English, independently of the requested answer
-language.
+Replay build. Both builds share the result workspace, but Live uses an editable
+configuration form and server progress, while Replay uses a read-only catalogue and
+simulated delivery. The interface is in English, independently of the requested
+answer language.
 
 ## Start Live
 
@@ -46,13 +48,13 @@ development setup, not an additional production server.
 
 Replay plays eight recorded ANXA2 experiments: Direct, Document, Graph and
 Hybrid for each of the fibrinolysis and angiogenesis questions. It needs no API,
-models or live source retrieval. Six downloadable results are byte-identical to
-the recorded exports. The angiogenesis Document and Hybrid copies omit some
+models or live source retrieval. Six distributed catalogue JSON files are
+byte-identical to the original recorded exports. The angiogenesis Document and Hybrid copies omit some
 excerpts for licensing reasons. The interface marks those recordings; the
 displayed evidence, context and prompt differ from the originals sent to the
 model. All metrics, including prompt and context counts, are from the original
 experiments. Playback speed is simulated and is not an inference measurement.
-See **Source attributions and licences** in Replay or
+See **Source attributions and licences** in Replay (opens in a new tab) or
 [the catalogue attributions](../frontend/public/replay/ATTRIBUTIONS.md).
 
 With the project's frontend dependencies installed, build Replay from the
@@ -75,8 +77,8 @@ URL and check in the browser's network panel that assets and `replay/` files loa
 under `/bionoesis/`, with no requests to `/api/`. Stop preview with Ctrl+C.
 Preview is a local check, not a production server.
 
-To publish manually, first check available space against the host's 100 MB quota
-and keep a backup of the current `/bionoesis/` directory, including its assets and
+To publish manually, first check available space against the hosting provider's
+storage quota and keep a backup of the current `/bionoesis/` directory, including its assets and
 catalogue. Upload only the **contents** of `frontend/build/replay/` into a staging
 directory for `/bionoesis/`: `index.html`, `assets/` and `replay/` (eight
 recordings, `manifest.json` and `ATTRIBUTIONS.md`). Use the host's directory
@@ -128,17 +130,22 @@ server settings, not browser controls.
 | Answer | Streamed text, final outcome, warnings and selected experiment details |
 | Structured knowledge | UniProt annotations, evidence qualifiers and source links |
 | Documents | Selected passages, similarity scores and publication references |
-| Context & prompt | Exact retained context and generation prompt |
+| Context & prompt | Retained context and generation prompt; excerpts are omitted in two marked Replay recordings |
 | Metrics | Recorded durations, token counts, retrieval and cache measurements |
 
-The evidence displayed is the evidence retained for generation, not an exhaustive
-listing of everything retrieved. Similarity scores are not confidence scores.
+The evidence displayed represents the evidence retained for generation, not an
+exhaustive listing of everything retrieved. In the two marked Replay recordings,
+omitted passages are replaced by explicit licensing notices. Similarity scores
+are not confidence scores.
 References do not certify the correctness of the generated claims. Missing
 measurements are distinct from zero. The result belongs to the submitted
 experiment, even if the form is edited afterward.
 
 The Download JSON action saves public result schema 1.0, including provenance,
 configuration, prompt, answer and metrics. It is distinct from CLI export 1.3.
+In Replay, the downloaded JSON represents the displayed catalogue result,
+including any excerpt omissions. The browser serializes the result again, so
+its bytes need not match the distributed catalogue file.
 
 ## Interruptions and diagnostics
 

@@ -11,6 +11,20 @@ The application provides a web demonstrator, a CLI and a REST API. It supports
 streaming responses, context and source inspection, experiment exports and
 persistent caching of source data and embeddings.
 
+The static [Replay demonstrator](docs/WEB.md#static-replay-under-bionoesis)
+lets users explore prerecorded results without installing models or running a
+backend. Live execution remains local.
+
+The web demonstrator provides two execution modes:
+
+- **Live:** run biological question-answering experiments locally,
+  using Ollama and external knowledge sources.
+- **Replay:** explore eight prerecorded experiments through a
+  standalone static interface, without a backend or language model.
+
+See the [web demonstrator guide](docs/WEB.md) for local usage,
+Replay preview and static deployment instructions.
+
 ## Available modes
 
 | Mode | Evidence used |
@@ -86,9 +100,10 @@ build the image and prepare the embedding volume.
   for native setup and usage.
 - **Static Replay:** preview or host the [separate build under `/bionoesis/`](docs/WEB.md#static-replay-under-bionoesis).
   It plays eight ANXA2 recordings without a backend: four modes each for fibrinolysis
-  and angiogenesis. Six recordings are unchanged; two omit licensed excerpts and
-  keep the original measurements even though the displayed context differs. See
-  the [source attributions](frontend/public/replay/ATTRIBUTIONS.md).
+  and angiogenesis. Six catalogue files are unchanged from the recorded exports;
+  two omit licensed excerpts and keep the original measurements even though the
+  displayed evidence, context and prompt differ. See the
+  [source attributions](frontend/public/replay/ATTRIBUTIONS.md).
 - **CLI:** run the following command from the prepared native environment:
 
   ```bash
@@ -99,8 +114,8 @@ build the image and prepare the embedding volume.
 - **REST API:** start `python src/server.py` or the Docker deployment, then open
   [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for OpenAPI documentation.
 
-Live and the API are local and unauthenticated. Share the static Replay site rather
-than exposing Live or sharing private archives.
+Live and the API are local and unauthenticated. The static Replay build can be hosted independently without
+exposing the Live API or sharing private experiment archives.
 
 ## Documentation
 
@@ -128,4 +143,6 @@ and experimentation, not clinical decision-making.
 [MIT License](LICENSE). The Ollama interface and retrieval components build on the
 author's WikiRAG prototype. External resources retain their own licenses and reuse
 terms; see [external resource terms](docs/CLI.md#external-resource-terms).
-No model weights or publication corpus are included.
+No model weights or complete publication corpus are included. The Replay
+catalogue contains selected third-party excerpts, subject to their respective
+licences; see the [source attributions](frontend/public/replay/ATTRIBUTIONS.md).

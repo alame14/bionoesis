@@ -9,6 +9,37 @@ and five sequential generations. Two disconnect-specific concurrency observation
 reservations remain; these profiles do not repeat those timing-specific checks.
 See the [changelog](../CHANGELOG.md) for version history.
 
+### Observed results — v0.1.5, December 16–18, 2026
+
+Technical reference: `88b2493` (Linux/CPU).
+
+| Check | Observed result |
+|---|---|
+| Native Python regression | 1,023 passed, four image-only skips |
+| Frontend regression | 112 passed; type checking, lint and Live/Replay builds passed |
+| Smoke | PASS, 13 controls, exit code 0, 19.37 seconds |
+| Cleanup | Confirmed; validation images and named volumes retained |
+| Live browser | Graph experiment completed with progressive delivery, Markdown, evidence, metrics and JSON export |
+| Replay browser | All four modes played successfully; catalogue, stop/restart, metrics, omission notices, attributions and JSON export checked |
+
+The final smoke reused the previously built v0.1.5 image. It verified container
+startup, API health and contracts, compiled web assets, host Ollama connectivity,
+the identity of `qwen3.5:2b`, runtime dependency consistency and rejection of an
+invalid request without admission. Earlier attempts were interrupted by
+insufficient available memory or failed because host Ollama was unreachable;
+the final run passed after the environment was restored.
+
+The smoke did not run inference, verify E5 revision or SQLite persistence, or
+verify the generated SHA-256 inventory. The containerized Python suite and full
+operational profile were not rerun for v0.1.5; earlier results below remain
+historical evidence. A Live Hybrid attempt encountered an unavailable local embedding model in the
+regular deployment volume; the successful Live Graph check does not qualify
+documentary or hybrid retrieval on that installation.
+
+Browser checks also confirmed reloading the static Replay build under
+`/bionoesis/` and no API requests during playback. These checks do not qualify
+public hosting or scientific answer accuracy.
+
 ### Final observed results — v0.1.4, December 11–12, 2026
 
 Technical reference: `680dd5a` (Linux/CPU, prepared persistent validation volumes).

@@ -157,7 +157,8 @@ capacity is released. The final streaming result is emitted only after the worke
 including final logging, finishes successfully. Selected source evidence remains
 data; arbitrary biological evidence dictionaries are not treated as administrative
 metadata. See [API contracts](API.md) for the public/private field mapping and
-the distinct result `1.0` and event `1.0` contracts. No Replay provider is implemented.
+the distinct result `1.0` and event `1.0` contracts. The static Replay provider
+uses these public result contracts in the browser without an API connection.
 Optional documentary bibliographic fields accept the engine's explicit nulls as
 well as strings; upstream absence, null and empty strings are not conflated by the
 public projection. Non-string, non-null metadata remains an acquisition error.
@@ -178,14 +179,21 @@ versions; no automatic package installation or model download is needed by tests
 ## Web frontend
 
 The `frontend/` application uses React, TypeScript, Vite and CSS. Its Live provider
-consumes health, capabilities and NDJSON streaming endpoints. The provider
-boundary anticipates Replay, but no Replay provider is implemented in v0.1.4.
+consumes health, capabilities and NDJSON streaming endpoints. The Replay provider
+loads a same-origin manifest and recorded results, validates them and emits local
+playback events without running inference. Both providers reuse the experiment
+lifecycle (`useExperiment`) and result presentation (`ExperimentWorkspace`).
+The Live form and Replay catalogue remain separate controls.
 
 ```text
-Browser (React)
-    |  health / capabilities / query/stream
-    v
-FastAPI --> shared application service --> retrieval / Ollama
+Live browser                         Replay browser
+    |                                    |
+    +-- shared result workspace ---------+
+    |                                    |
+Live provider                       Replay provider
+    | health / capabilities / stream     | same-origin static JSON
+    v                                    v
+FastAPI --> engine --> retrieval/Ollama  Recorded-result catalogue
 ```
 
 The frontend validates streamed records and incrementally decodes UTF-8/NDJSON
@@ -196,11 +204,21 @@ completion. Browser cancellation aborts the HTTP request, not the worker directl
 The browser distinguishes client-observed interruptions from server errors.
 Public results and incomplete-experiment diagnostics have separate contracts
 (see [API](API.md#incomplete-web-experiments)). External and generated text is
-untrusted content, not executable HTML.
+untrusted content, not executable HTML. Provisional answer fragments are plain
+text; final answers use safe Markdown rendering.
+
+Replay validates UTF-8, schema and catalogue/result consistency. Playback is
+simulated; original measurements are not recomputed. Two catalogue recordings
+contain explicitly marked excerpt omissions for licensing reasons. Playback can
+be stopped and restarted locally; it makes no API requests and has no server
+diagnostic export.
 
 Vite provides a development proxy; the compiled HTML, JavaScript and CSS are
 served by FastAPI on the same origin for native and container deployment. The
-Docker multi-stage build uses Node.js only for compilation. See [web guide](WEB.md).
+Docker multi-stage build uses Node.js only for compilation. A separate Replay
+build targets `/bionoesis/` for static hosting and includes the eight catalogue
+results, manifest and attributions. The Live build excludes the catalogue. See
+[web guide](WEB.md).
 
 ## Container deployment architecture
 
@@ -971,8 +989,9 @@ An isolated process test forbids model imports and network access during lightwe
 endpoint checks. Dependency installation still requires network access unless
 packages are available locally.
 
-Frontend checks cover components, the Live provider, streaming and diagnostic
-exports using Vitest and simulated responses. TypeScript, lint and build checks
+Frontend checks cover components, the Live provider, streaming, diagnostic
+exports, Replay catalogue validation and simulated playback using Vitest and
+simulated responses. TypeScript, lint and build checks
 complement these tests; browser and Docker operational observations are separate.
 
 For the separate offline Docker test target and real operational procedures, see
